@@ -202,28 +202,33 @@ export function buildMonthCalendarGrid(year: number, monthIdx: number): Calendar
 }
 
 export function computeDashboardMetrics(state: DashboardState): ComputedMetrics {
+  const currentMonthKey = getCurrentMonthKey();
   let totalExpenses = 0;
   let totalIncome = 0;
   const categoryTotals: Record<string, number> = {};
   const pendingBills: DashboardTransaction[] = [];
 
   for (const tx of state.transactions) {
-    if (tx.type === 'income') {
-      totalIncome += tx.amount;
-    } else if (tx.needAction) {
+    if (tx.needAction && tx.type !== 'income') {
       // Unpaid upcoming bills are tracked under pending bills until marked paid
       pendingBills.push(tx);
+      continue;
+    }
+
+    const txMonthKey = getTransactionIsoDate(tx).slice(0, 7);
+    if (txMonthKey !== currentMonthKey) {
+      continue;
+    }
+
+    if (tx.type === 'income') {
+      totalIncome += tx.amount;
     } else {
       totalExpenses += tx.amount;
       categoryTotals[tx.category] = (categoryTotals[tx.category] || 0) + tx.amount;
     }
   }
 
-  const startingPool =
-    state.baseStartingBalance !== 0 || totalIncome > 0
-      ? state.baseStartingBalance
-      : state.monthlyLimit;
-  const balance = startingPool + totalIncome - totalExpenses;
+  const balance = state.monthlyLimit + totalIncome - totalExpenses;
   const rawBudgetPercent =
     state.monthlyLimit > 0
       ? Math.round((totalExpenses / state.monthlyLimit) * 100)

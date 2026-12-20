@@ -52,14 +52,24 @@ import {
 import { UnifiedSearchModal } from '@/screens/dashboard/components/unified-search-modal';
 import { AuthService } from '@/services/auth-service';
 import {
+  DataTransferModal,
+  DataTransferModalState,
+} from '@/screens/dashboard/components/data-transfer-modal';
+import { ExternalCsvModal } from '@/screens/dashboard/components/external-csv-modal';
+import {
   BackupRestoreMode,
   BackupService,
   CsvExportRange,
+  CsvImportPreview,
+  ExportedFileArtifact,
+  ExternalCsvImportPreview,
   ParsedBackupPayload,
 } from '@/services/backup-service';
 import { addDaysToIsoDate, BillService, getTodayIsoDate } from '@/services/bill-service';
 import { CategoryService } from '@/services/category-service';
 import { LedgerService } from '@/services/ledger-service';
+import { CsvImportMode } from '@/utils/csv-ledger';
+import { ExternalCsvSourceId } from '@/utils/external-csv-parsers';
 import { NotificationService } from '@/services/notification-service';
 import { PreferencesService } from '@/services/preferences-service';
 import { RecurringPlanService } from '@/services/recurring-plan-service';
@@ -171,6 +181,12 @@ export function DashboardScreen() {
   const expensesYRef = useRef(440);
   const backgroundedAtRef = useRef<number | null>(null);
   const suppressAutoLockRef = useRef(false);
+  const transferLockRef = useRef(false);
+  const shareLockRef = useRef(false);
+  const [transferModalState, setTransferModalState] =
+    useState<DataTransferModalState>({ kind: 'idle' });
+  const [isSharingExport, setIsSharingExport] = useState(false);
+  const [externalCsvOpen, setExternalCsvOpen] = useState(false);
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
@@ -728,11 +744,93 @@ export function DashboardScreen() {
     }
   };
 
+  const waitMs = (ms: number) =>
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, ms);
+    });
+
+  const runExport = async (kind: 'csv' | 'json', csvRange?: CsvExportRange) => {
+    if (!activeUserId || transferLockRef.current) return;
+    transferLockRef.current = true;
+    suppressAutoLockRef.current = true;
+    setTransferModalState({ kind: 'exporting' });
+
+    try {
+      // Begin export immediately and keep the indeterminate spinner visible for >= 1s.
+      const [exportOutcome] = await Promise.allSettled([
+        kind === 'csv'
+          ? BackupService.exportLedgerCsv(activeUserId, csvRange ?? 'all')
+          : BackupService.exportJsonBackup(activeUserId),
+        waitMs(1000),
+      ]);
+
+      if (exportOutcome.status === 'fulfilled') {
+        setTransferModalState({
+          kind: 'export_success',
+          artifact: exportOutcome.value.artifact,
+        });
+      } else {
+        console.error('[export] failed:', exportOutcome.reason);
+        setTransferModalState({
+          kind: 'export_error',
+          retryKind: kind,
+          csvRange,
+          message: "We couldn't export your data. Please try again.",
+        });
+      }
+    } finally {
+      transferLockRef.current = false;
+      suppressAutoLockRef.current = false;
+    }
+  };
+
+  const handleShareExportedFile = async (artifact: ExportedFileArtifact) => {
+    if (shareLockRef.current) return;
+    shareLockRef.current = true;
+    suppressAutoLockRef.current = true;
+    setIsSharingExport(true);
+    try {
+      const result = await BackupService.shareExportedFile(artifact);
+      if (!result.shared) {
+        const message =
+          result.reason === 'missing'
+            ? 'The exported file could not be found. Please export again.'
+            : Platform.OS === 'web'
+              ? 'Your file was already downloaded by your browser.'
+              : artifact.savedLocally
+                ? 'System sharing is unavailable on this device, but your file is saved locally.'
+                : 'System sharing is unavailable on this device.';
+        if (Platform.OS === 'web') {
+          showToast(message);
+        } else {
+          Alert.alert('Sharing Unavailable', message, [{ text: 'OK' }]);
+        }
+      }
+    } catch (err) {
+      console.error('[share] failed:', err);
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Unable to open the share sheet right now.';
+      if (Platform.OS === 'web') {
+        showToast(message);
+      } else {
+        Alert.alert('Share Failed', message, [{ text: 'OK' }]);
+      }
+    } finally {
+      shareLockRef.current = false;
+      suppressAutoLockRef.current = false;
+      setIsSharingExport(false);
+    }
+  };
+
   const applyBackupRestore = async (
     payload: ParsedBackupPayload,
     mode: BackupRestoreMode
   ) => {
-    if (!activeUserId) return;
+    if (!activeUserId || transferLockRef.current) return;
+    transferLockRef.current = true;
+    setTransferModalState({ kind: 'importing' });
     try {
       const summary = await BackupService.restoreJsonBackup(
         activeUserId,
@@ -740,42 +838,244 @@ export function DashboardScreen() {
         mode
       );
       await reloadLedgerForUser(activeUserId);
+      setTransferModalState({ kind: 'idle' });
       showToast(
         `Restored ${summary.billsRestored} bills & ${summary.expensesRestored} entries`
       );
     } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Unable to restore backup'
+      console.error('[restore] failed:', err);
+      setTransferModalState({ kind: 'idle' });
+      const message =
+        err instanceof Error ? err.message : 'Unable to restore backup.';
+      if (Platform.OS === 'web') {
+        showToast(message);
+      } else {
+        Alert.alert('Import Failed', message, [{ text: 'OK' }]);
+      }
+    } finally {
+      transferLockRef.current = false;
+    }
+  };
+
+  const handlePickExternalCsv = async (
+    sourceId: ExternalCsvSourceId
+  ): Promise<ExternalCsvImportPreview | null> => {
+    if (!activeUserId) return null;
+    suppressAutoLockRef.current = true;
+    try {
+      return await BackupService.pickAndParseExternalCsv(sourceId, activeUserId);
+    } finally {
+      suppressAutoLockRef.current = false;
+    }
+  };
+
+  const applyExternalCsvImport = async (
+    preview: ExternalCsvImportPreview,
+    mode: CsvImportMode
+  ) => {
+    if (!activeUserId || transferLockRef.current) return;
+    transferLockRef.current = true;
+    setTransferModalState({ kind: 'importing' });
+    try {
+      const summary = await BackupService.importLedgerCsv(
+        activeUserId,
+        preview,
+        mode
       );
+      await reloadLedgerForUser(activeUserId);
+      setTransferModalState({ kind: 'idle' });
+      if (Platform.OS !== 'web') {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+          () => {}
+        );
+      }
+      const inserted = summary.billsImported + summary.expensesImported;
+      const skipSelfNote =
+        preview.externalMeta.selfTransfersSkipped > 0
+          ? ` · ${preview.externalMeta.selfTransfersSkipped} self-transfer${
+              preview.externalMeta.selfTransfersSkipped === 1 ? '' : 's'
+            } skipped`
+          : '';
+      if (mode === 'merge' && summary.duplicatesUpdated > 0) {
+        showToast(
+          `Imported ${inserted} new, updated ${summary.duplicatesUpdated}${skipSelfNote}`
+        );
+      } else if (summary.duplicatesSkipped > 0) {
+        showToast(
+          `Imported ${inserted} new, skipped ${summary.duplicatesSkipped} duplicates${skipSelfNote}`
+        );
+      } else {
+        showToast(
+          `Imported ${inserted} ${preview.externalMeta.sourceLabel} entries${skipSelfNote}`
+        );
+      }
+    } catch (err) {
+      console.error('[external-csv-import] failed:', err);
+      setTransferModalState({ kind: 'idle' });
+      const message =
+        err instanceof Error ? err.message : 'External CSV import failed.';
+      if (Platform.OS === 'web') {
+        showToast(message);
+      } else {
+        Alert.alert('Import Failed', message, [{ text: 'OK' }]);
+      }
+    } finally {
+      transferLockRef.current = false;
     }
   };
 
   const handleExportCsv = async (range: CsvExportRange) => {
+    await runExport('csv', range);
+  };
+
+  const applyCsvImport = async (preview: CsvImportPreview, mode: CsvImportMode) => {
+    if (!activeUserId || transferLockRef.current) return;
+    transferLockRef.current = true;
+    setTransferModalState({ kind: 'importing' });
+    try {
+      const summary = await BackupService.importLedgerCsv(
+        activeUserId,
+        preview,
+        mode
+      );
+      await reloadLedgerForUser(activeUserId);
+      setTransferModalState({ kind: 'idle' });
+      const inserted = summary.billsImported + summary.expensesImported;
+      const catNote =
+        summary.categoriesCreated > 0
+          ? ` · ${summary.categoriesCreated} new ${
+              summary.categoriesCreated === 1 ? 'category' : 'categories'
+            }`
+          : '';
+      if (mode === 'merge' && summary.duplicatesUpdated > 0) {
+        showToast(
+          `Imported ${inserted} new, updated ${summary.duplicatesUpdated}${catNote}`
+        );
+      } else if (summary.duplicatesSkipped > 0) {
+        showToast(
+          `Imported ${inserted} new, skipped ${summary.duplicatesSkipped} duplicates${catNote}`
+        );
+      } else {
+        showToast(`Imported ${inserted} records from CSV${catNote}`);
+      }
+    } catch (err) {
+      console.error('[csv-import] failed:', err);
+      setTransferModalState({ kind: 'idle' });
+      const message =
+        err instanceof Error ? err.message : 'CSV import failed.';
+      if (Platform.OS === 'web') {
+        showToast(message);
+      } else {
+        Alert.alert('Import Failed', message, [{ text: 'OK' }]);
+      }
+    } finally {
+      transferLockRef.current = false;
+    }
+  };
+
+  const handleImportCsv = async () => {
     if (!activeUserId) return;
     suppressAutoLockRef.current = true;
     try {
-      const res = await BackupService.exportLedgerCsv(activeUserId, range);
-      showToast(`Exported ${res.rowCount} rows to CSV`);
+      const preview = await BackupService.pickAndParseCsv(activeUserId);
+      if (!preview) return;
+
+      const { payload, duplicateCount, newCount } = preview;
+      const summaryLine = `Found ${payload.totalRows} rows (${payload.expenses.length} entries, ${payload.bills.length} bills) for @${payload.userId}.`;
+
+      if (duplicateCount > 0) {
+        const dupLine = `${newCount} new · ${duplicateCount} ${
+          duplicateCount === 1 ? 'duplicate' : 'duplicates'
+        } already in your ledger.`;
+
+        if (Platform.OS === 'web') {
+          const shouldMerge =
+            typeof window !== 'undefined' &&
+            window.confirm(
+              `${summaryLine}\n${dupLine}\n\nPress OK to merge & update duplicates, or Cancel to choose Skip / Abort.`
+            );
+          if (shouldMerge) {
+            await applyCsvImport(preview, 'merge');
+            return;
+          }
+          const shouldSkip =
+            newCount > 0 &&
+            typeof window !== 'undefined' &&
+            window.confirm(
+              `Import only the ${newCount} new rows and skip ${duplicateCount} duplicates?`
+            );
+          if (shouldSkip) {
+            await applyCsvImport(preview, 'skip_duplicates');
+          }
+          return;
+        }
+
+        Alert.alert(
+          'Duplicate Records Found',
+          `${summaryLine}\n${dupLine}\n\nChoose Cancel to reject this import, Skip Duplicates to keep existing records unchanged, or Merge & Update to overwrite matching records.`,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            ...(newCount > 0
+              ? [
+                  {
+                    text: 'Skip Duplicates',
+                    onPress: () => {
+                      void applyCsvImport(preview, 'skip_duplicates');
+                    },
+                  },
+                ]
+              : []),
+            {
+              text: 'Merge & Update',
+              onPress: () => {
+                void applyCsvImport(preview, 'merge');
+              },
+            },
+          ]
+        );
+        return;
+      }
+
+      if (Platform.OS === 'web') {
+        const confirmed =
+          typeof window !== 'undefined' &&
+          window.confirm(`${summaryLine}\n\nImport all ${payload.totalRows} rows now?`);
+        if (confirmed) {
+          await applyCsvImport(preview, 'skip_duplicates');
+        }
+        return;
+      }
+
+      Alert.alert(
+        'Import CSV Ledger?',
+        `${summaryLine}\n\nNo duplicates found. Ready to import?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: `Import ${payload.totalRows} ${
+              payload.totalRows === 1 ? 'Row' : 'Rows'
+            }`,
+            onPress: () => {
+              void applyCsvImport(preview, 'skip_duplicates');
+            },
+          },
+        ]
+      );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'CSV export failed');
+      const message =
+        err instanceof Error ? err.message : 'Unable to read CSV file.';
+      if (Platform.OS === 'web') {
+        showToast(message);
+      } else {
+        Alert.alert('CSV Import Blocked', message, [{ text: 'OK' }]);
+      }
     } finally {
       suppressAutoLockRef.current = false;
     }
   };
 
   const handleExportBackup = async () => {
-    if (!activeUserId) return;
-    suppressAutoLockRef.current = true;
-    try {
-      const res = await BackupService.exportJsonBackup(activeUserId);
-      showToast(
-        `Backup ready (${res.billsCount} bills, ${res.expensesCount} entries)`
-      );
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Backup export failed');
-    } finally {
-      suppressAutoLockRef.current = false;
-    }
+    await runExport('json');
   };
 
   const handleRestoreBackup = async () => {
@@ -943,6 +1243,10 @@ export function DashboardScreen() {
                   onOpenAddIncome={() => openTransactionModal({ mode: 'income' })}
                   onOpenAnalytics={() => switchTab('insights')}
                   onOpenBudgets={() => switchTab('budgets')}
+                  onOpenBills={() => {
+                    setBillsSubTab('bills');
+                    switchTab('bills');
+                  }}
                   onEditStartingBalance={() =>
                     confirmAction({
                       title: 'Edit Starting Balance?',
@@ -1035,6 +1339,8 @@ export function DashboardScreen() {
                   onChangeBillReminderMode={handleChangeBillReminderMode}
                   onSendTestReminder={handleSendTestReminder}
                   onExportCsv={handleExportCsv}
+                  onImportCsv={handleImportCsv}
+                  onImportExternalCsv={() => setExternalCsvOpen(true)}
                   onExportBackup={handleExportBackup}
                   onRestoreBackup={handleRestoreBackup}
                   onClearLedgerData={handleClearLedgerData}
@@ -1120,6 +1426,22 @@ export function DashboardScreen() {
           setBillsSubTab(subTab);
           switchTab('bills');
         }}
+      />
+
+      <DataTransferModal
+        state={transferModalState}
+        isSharing={isSharingExport}
+        onContinue={() => setTransferModalState({ kind: 'idle' })}
+        onShareFile={handleShareExportedFile}
+        onRetryExport={(retryKind, csvRange) => runExport(retryKind, csvRange)}
+      />
+
+      <ExternalCsvModal
+        visible={externalCsvOpen}
+        appCurrency={state.currency}
+        onPickAndParse={handlePickExternalCsv}
+        onConfirmImport={applyExternalCsvImport}
+        onClose={() => setExternalCsvOpen(false)}
       />
     </View>
   );

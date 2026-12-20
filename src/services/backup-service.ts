@@ -1,5 +1,8 @@
-import { getDocumentAsync } from 'expo-document-picker';
-import { File, Paths } from 'expo-file-system';
+import * as Crypto from 'expo-crypto';
+import { getDocumentAsync, type DocumentPickerAsset } from 'expo-document-picker';
+import { Directory, File, Paths } from 'expo-file-system';
+import { readAsStringAsync } from 'expo-file-system/legacy';
+import * as SecureStore from 'expo-secure-store';
 import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { Platform } from 'react-native';
 
@@ -20,7 +23,19 @@ import {
   BillReminderMode,
   CurrencySymbol,
 } from '@/types/dashboard';
-import { getMonthDateRange } from '@/utils/dashboard-ledger';
+import {
+  CSV_LEDGER_HEADERS,
+  CsvImportMode,
+  escapeCsvCell,
+  parseAndValidateLedgerCsv,
+  ParsedCsvLedgerPayload,
+} from '@/utils/csv-ledger';
+import {
+  ExternalCsvMeta,
+  ExternalCsvSourceId,
+  parseExternalCsv,
+} from '@/utils/external-csv-parsers';
+import { getMonthDateRange, inferIconFromCategory } from '@/utils/dashboard-ledger';
 
 export type CsvExportRange = 'this_month' | 'last_3_months' | 'all';
 export type BackupRestoreMode = 'replace' | 'merge';
@@ -92,15 +107,51 @@ export interface ParsedBackupPayload {
   recurringPlanRuns: Omit<RecurringPlanRunRow, 'user_id'>[];
 }
 
+export interface ExportedFileArtifact {
+  fileName: string;
+  shareUri: string;
+  mimeType: string;
+  dialogTitle: string;
+  uti?: string;
+  savedLocally: boolean;
+  summaryLabel: string;
+}
+
 export interface CsvExportSummary {
   rowCount: number;
   fileName: string;
+  savedLocally: boolean;
+  artifact: ExportedFileArtifact;
+}
+
+export interface CsvImportPreview {
+  payload: ParsedCsvLedgerPayload;
+  duplicateBillsCount: number;
+  duplicateExpensesCount: number;
+  duplicateCount: number;
+  newCount: number;
+  fileName: string;
+}
+
+export interface ExternalCsvImportPreview extends CsvImportPreview {
+  externalMeta: ExternalCsvMeta;
+}
+
+export interface CsvImportSummary {
+  billsImported: number;
+  expensesImported: number;
+  duplicatesSkipped: number;
+  duplicatesUpdated: number;
+  categoriesCreated: number;
+  mode: CsvImportMode;
 }
 
 export interface BackupExportSummary {
   billsCount: number;
   expensesCount: number;
   fileName: string;
+  savedLocally: boolean;
+  artifact: ExportedFileArtifact;
 }
 
 export interface RestoreSummary {
@@ -110,17 +161,38 @@ export interface RestoreSummary {
   mode: BackupRestoreMode;
 }
 
-function escapeCsvCell(raw: string | number | null | undefined): string {
-  const str = String(raw ?? '');
-  const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
-  if (/[",\r\n]/.test(neutralized)) {
-    return `"${neutralized.replace(/"/g, '""')}"`;
-  }
-  return neutralized;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Reads a user-picked text asset safely across Expo Go, dev builds, standalone APKs, and web.
+ * In Expo Go on Android, `FileSystemFile.text()` can reject DocumentPicker cache or `content://`
+ * URIs with a missing `READ` permission error; falling back to `legacy.readAsStringAsync` and
+ * `fetch(uri)` reads via Android's granted `ContentResolver` stream.
+ */
+async function readPickedTextAsset(asset: DocumentPickerAsset): Promise<string> {
+  if (Platform.OS === 'web' && asset.file) {
+    return asset.file.text();
+  }
+
+  try {
+    return await new File(asset.uri).text();
+  } catch (primaryErr) {
+    try {
+      return await readAsStringAsync(asset.uri);
+    } catch {
+      try {
+        const response = await fetch(asset.uri);
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        return await response.text();
+      } catch {
+        throw primaryErr;
+      }
+    }
+  }
 }
 
 function asNonEmptyString(value: unknown, fallback = ''): string {
@@ -133,13 +205,81 @@ function asFiniteInt(value: unknown, fallback = 0): number {
     : fallback;
 }
 
-async function saveAndShareTextFile(
+function getExportDirKey(userId: string): string {
+  const safeId = userId.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '_');
+  return `pulsespeed_export_dir_${safeId}`;
+}
+
+async function writeToRememberedAndroidDirectory(
+  userId: string,
+  fileName: string,
+  content: string,
+  mimeType: string
+): Promise<boolean> {
+  const key = getExportDirKey(userId);
+  let savedUri: string | null = null;
+
+  try {
+    savedUri = await SecureStore.getItemAsync(key);
+  } catch {
+    savedUri = null;
+  }
+
+  // Attempt writing directly to the remembered SAF directory first.
+  if (savedUri) {
+    try {
+      const dir = new Directory(savedUri);
+      const target = dir.createFile(fileName, mimeType);
+      await target.write(content);
+      return true;
+    } catch {
+      // Permission revoked or folder deleted — clear stale URI and re-prompt once.
+      try {
+        await SecureStore.deleteItemAsync(key);
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+  }
+
+  // Prompt user once to pick a persistent export folder (e.g. Downloads / Documents).
+  try {
+    const pickedDir = await Directory.pickDirectoryAsync();
+    const target = pickedDir.createFile(fileName, mimeType);
+    await target.write(content);
+    try {
+      await SecureStore.setItemAsync(key, pickedDir.uri);
+    } catch {
+      // Non-fatal: file was still saved locally this time.
+    }
+    return true;
+  } catch {
+    // User canceled folder picker or SAF write failed — continue to share sheet.
+    return false;
+  }
+}
+
+function cleanupPartialFile(uri: string | null): void {
+  if (!uri) return;
+  try {
+    const partial = new File(uri);
+    if (partial.exists) {
+      partial.delete();
+    }
+  } catch {
+    // Best-effort cleanup of failed temp write
+  }
+}
+
+async function persistTextExport(
+  userId: string,
   fileName: string,
   content: string,
   mimeType: string,
   dialogTitle: string,
+  summaryLabel: string,
   uti?: string
-): Promise<void> {
+): Promise<ExportedFileArtifact> {
   if (Platform.OS === 'web') {
     if (typeof document !== 'undefined') {
       const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
@@ -150,23 +290,64 @@ async function saveAndShareTextFile(
       anchor.click();
       URL.revokeObjectURL(url);
     }
-    return;
+    return {
+      fileName,
+      shareUri: '',
+      mimeType,
+      dialogTitle,
+      uti,
+      savedLocally: true,
+      summaryLabel,
+    };
   }
 
-  const file = new File(Paths.cache, fileName);
-  file.create({ overwrite: true });
-  await file.write(content);
+  let savedLocally = false;
+  let shareUri = '';
+  let pendingTempUri: string | null = null;
 
-  const canShare = await isAvailableAsync();
-  if (!canShare) {
-    throw new Error('System sharing is unavailable on this device.');
+  try {
+    if (Platform.OS === 'android') {
+      savedLocally = await writeToRememberedAndroidDirectory(
+        userId,
+        fileName,
+        content,
+        mimeType
+      );
+
+      const cacheFile = new File(Paths.cache, fileName);
+      pendingTempUri = cacheFile.uri;
+      cacheFile.create({ overwrite: true });
+      await cacheFile.write(content);
+      if (!cacheFile.exists) {
+        throw new Error('Failed to verify exported file in app storage.');
+      }
+      shareUri = cacheFile.uri;
+    } else {
+      // iOS: persist in app Documents directory so user can access/share via Files.
+      const docFile = new File(Paths.document, fileName);
+      pendingTempUri = docFile.uri;
+      docFile.create({ overwrite: true });
+      await docFile.write(content);
+      if (!docFile.exists) {
+        throw new Error('Failed to verify exported file in app documents.');
+      }
+      shareUri = docFile.uri;
+      savedLocally = true;
+    }
+  } catch (err) {
+    cleanupPartialFile(pendingTempUri);
+    throw err;
   }
 
-  await shareAsync(file.uri, {
+  return {
+    fileName,
+    shareUri,
     mimeType,
     dialogTitle,
-    UTI: uti,
-  });
+    uti,
+    savedLocally,
+    summaryLabel,
+  };
 }
 
 function getCsvDateBounds(range: CsvExportRange): {
@@ -425,7 +606,10 @@ export const BackupService = {
       rows.push({
         sortDate: dateStr,
         cells: [
+          userId,
+          bill.id,
           dateStr,
+          bill.due_date,
           'Bill',
           bill.title,
           bill.category,
@@ -433,7 +617,7 @@ export const BackupService = {
           prefs.currency,
           bill.is_paid === 1 ? 'Paid' : 'Due',
           bill.recurrence,
-          `Due ${bill.due_date}`,
+          '',
         ],
       });
     }
@@ -442,7 +626,10 @@ export const BackupService = {
       rows.push({
         sortDate: exp.spent_at,
         cells: [
+          userId,
+          exp.id,
           exp.spent_at,
+          '',
           exp.type === 'income' ? 'Income' : 'Expense',
           exp.title,
           exp.category,
@@ -457,17 +644,7 @@ export const BackupService = {
 
     rows.sort((a, b) => b.sortDate.localeCompare(a.sortDate));
 
-    const header = [
-      'Date',
-      'Kind',
-      'Title',
-      'Category',
-      'Amount',
-      'Currency',
-      'Status',
-      'Recurrence',
-      'Notes',
-    ].join(',');
+    const header = CSV_LEDGER_HEADERS.join(',');
 
     const csvBody = rows
       .map((r) => r.cells.map(escapeCsvCell).join(','))
@@ -478,15 +655,335 @@ export const BackupService = {
     const suffix = range === 'this_month' ? 'month' : range === 'last_3_months' ? '3m' : 'all';
     const fileName = `pulsespend_${suffix}_${todayIso}.csv`;
 
-    await saveAndShareTextFile(
+    const summaryLabel = `${rows.length} ${rows.length === 1 ? 'ledger row' : 'ledger rows'}`;
+    const artifact = await persistTextExport(
+      userId,
       fileName,
       csvWithBom,
       'text/csv',
       'Export Pulsespeed Ledger CSV',
+      summaryLabel,
       'public.comma-separated-values-text'
     );
 
-    return { rowCount: rows.length, fileName };
+    return {
+      rowCount: rows.length,
+      fileName,
+      savedLocally: artifact.savedLocally,
+      artifact,
+    };
+  },
+
+  async pickAndParseCsv(expectedUserId: string): Promise<CsvImportPreview | null> {
+    const picked = await getDocumentAsync({
+      type: ['text/csv', 'text/comma-separated-values', 'text/plain', '*/*'],
+      copyToCacheDirectory: true,
+      multiple: false,
+    });
+
+    if (picked.canceled || !picked.assets || picked.assets.length === 0) {
+      return null;
+    }
+
+    const asset = picked.assets[0];
+    const rawText = await readPickedTextAsset(asset);
+
+    const payload = parseAndValidateLedgerCsv(rawText, expectedUserId);
+    const db = await getOfflineDb();
+
+    const [existingBillRows, existingExpenseRows] = await Promise.all([
+      db.getAllAsync<{ id: string }>('SELECT id FROM bills WHERE user_id = ?', [
+        expectedUserId,
+      ]),
+      db.getAllAsync<{ id: string }>('SELECT id FROM expenses WHERE user_id = ?', [
+        expectedUserId,
+      ]),
+    ]);
+
+    const seenBillIds = new Set(existingBillRows.map((r) => r.id));
+    const seenExpenseIds = new Set(existingExpenseRows.map((r) => r.id));
+
+    let duplicateBillsCount = 0;
+    for (const bill of payload.bills) {
+      if (bill.id) {
+        if (seenBillIds.has(bill.id)) {
+          duplicateBillsCount += 1;
+        } else {
+          seenBillIds.add(bill.id);
+        }
+      }
+    }
+
+    let duplicateExpensesCount = 0;
+    for (const exp of payload.expenses) {
+      if (exp.id) {
+        if (seenExpenseIds.has(exp.id)) {
+          duplicateExpensesCount += 1;
+        } else {
+          seenExpenseIds.add(exp.id);
+        }
+      }
+    }
+
+    const duplicateCount = duplicateBillsCount + duplicateExpensesCount;
+    const newCount = payload.totalRows - duplicateCount;
+
+    return {
+      payload,
+      duplicateBillsCount,
+      duplicateExpensesCount,
+      duplicateCount,
+      newCount,
+      fileName: asset.name ?? 'ledger.csv',
+    };
+  },
+
+  async pickAndParseExternalCsv(
+    sourceId: ExternalCsvSourceId,
+    activeUserId: string
+  ): Promise<ExternalCsvImportPreview | null> {
+    const picked = await getDocumentAsync({
+      type: ['text/csv', 'text/comma-separated-values', 'text/plain', '*/*'],
+      copyToCacheDirectory: true,
+      multiple: false,
+    });
+
+    if (picked.canceled || !picked.assets || picked.assets.length === 0) {
+      return null;
+    }
+
+    const asset = picked.assets[0];
+    const rawText = await readPickedTextAsset(asset);
+    const parsed = parseExternalCsv(sourceId, rawText, activeUserId);
+    const db = await getOfflineDb();
+
+    const existingExpenseRows = await db.getAllAsync<{ id: string }>(
+      'SELECT id FROM expenses WHERE user_id = ?',
+      [activeUserId]
+    );
+    const seenExpenseIds = new Set(existingExpenseRows.map((r) => r.id));
+
+    let duplicateExpensesCount = 0;
+    for (const exp of parsed.payload.expenses) {
+      if (exp.id) {
+        if (seenExpenseIds.has(exp.id)) {
+          duplicateExpensesCount += 1;
+        } else {
+          seenExpenseIds.add(exp.id);
+        }
+      }
+    }
+
+    const duplicateCount = duplicateExpensesCount;
+    const newCount = parsed.payload.totalRows - duplicateCount;
+    const { payload, ...externalMeta } = parsed;
+
+    return {
+      payload,
+      duplicateBillsCount: 0,
+      duplicateExpensesCount,
+      duplicateCount,
+      newCount,
+      fileName: asset.name ?? `${sourceId}-statement.csv`,
+      externalMeta,
+    };
+  },
+
+  async importLedgerCsv(
+    userId: string,
+    preview: CsvImportPreview,
+    mode: CsvImportMode
+  ): Promise<CsvImportSummary> {
+    const normalizedUserId = userId.trim().toLowerCase();
+    if (preview.payload.userId !== normalizedUserId) {
+      throw new Error(
+        `User ID mismatch: expected "@${normalizedUserId}", found "@${preview.payload.userId}". Import blocked.`
+      );
+    }
+
+    const db = await getOfflineDb();
+    const nowIso = new Date().toISOString();
+
+    let billsImported = 0;
+    let expensesImported = 0;
+    let duplicatesSkipped = 0;
+    let duplicatesUpdated = 0;
+    let categoriesCreated = 0;
+
+    await db.withTransactionAsync(async () => {
+      const existingCats = await db.getAllAsync<{ name: string }>(
+        'SELECT name FROM categories WHERE user_id = ?',
+        [userId]
+      );
+      const knownCatSet = new Set(existingCats.map((c) => c.name.toLowerCase()));
+
+      const neededCategories = new Set<string>();
+      for (const bill of preview.payload.bills) {
+        neededCategories.add(bill.category);
+      }
+      for (const exp of preview.payload.expenses) {
+        if (exp.type === 'expense') {
+          neededCategories.add(exp.category);
+        }
+      }
+
+      for (const catName of neededCategories) {
+        const lower = catName.toLowerCase();
+        if (lower === 'income' || knownCatSet.has(lower)) continue;
+        await db.runAsync(
+          `INSERT INTO categories (id, user_id, name, color, icon, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [
+            `cat_${Crypto.randomUUID()}`,
+            userId,
+            catName,
+            '#244CE8',
+            inferIconFromCategory(catName, 'expense'),
+            nowIso,
+          ]
+        );
+        knownCatSet.add(lower);
+        categoriesCreated += 1;
+      }
+
+      const [existingBillRows, existingExpenseRows] = await Promise.all([
+        db.getAllAsync<{ id: string }>('SELECT id FROM bills WHERE user_id = ?', [userId]),
+        db.getAllAsync<{ id: string }>('SELECT id FROM expenses WHERE user_id = ?', [
+          userId,
+        ]),
+      ]);
+      const existingBillIds = new Set(existingBillRows.map((r) => r.id));
+      const existingExpenseIds = new Set(existingExpenseRows.map((r) => r.id));
+
+      for (const bill of preview.payload.bills) {
+        const billId = bill.id ?? `bill_${Crypto.randomUUID()}`;
+        const icon = inferIconFromCategory(bill.category, 'expense');
+        const isDuplicate = existingBillIds.has(billId);
+
+        if (isDuplicate) {
+          if (mode === 'skip_duplicates') {
+            duplicatesSkipped += 1;
+            continue;
+          }
+          await db.runAsync(
+            `UPDATE bills
+             SET title = ?, category = ?, icon = ?, amount_cents = ?,
+                 due_date = ?, recurrence = ?, is_paid = ?, paid_at = ?, updated_at = ?
+             WHERE id = ? AND user_id = ?`,
+            [
+              bill.title,
+              bill.category,
+              icon,
+              bill.amountCents,
+              bill.dueDate,
+              bill.recurrence,
+              bill.isPaid,
+              bill.paidAt,
+              nowIso,
+              billId,
+              userId,
+            ]
+          );
+          duplicatesUpdated += 1;
+        } else {
+          const result = await db.runAsync(
+            `INSERT OR IGNORE INTO bills (
+               id, user_id, title, category, icon, amount_cents, due_date, recurrence,
+               is_paid, paid_at, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              billId,
+              userId,
+              bill.title,
+              bill.category,
+              icon,
+              bill.amountCents,
+              bill.dueDate,
+              bill.recurrence,
+              bill.isPaid,
+              bill.paidAt,
+              nowIso,
+              nowIso,
+            ]
+          );
+          if (result.changes > 0) {
+            existingBillIds.add(billId);
+            billsImported += 1;
+          } else {
+            duplicatesSkipped += 1;
+          }
+        }
+      }
+
+      for (const exp of preview.payload.expenses) {
+        const expId = exp.id ?? `exp_${Crypto.randomUUID()}`;
+        const icon = inferIconFromCategory(exp.category, exp.type);
+        const isDuplicate = existingExpenseIds.has(expId);
+
+        if (isDuplicate) {
+          if (mode === 'skip_duplicates') {
+            duplicatesSkipped += 1;
+            continue;
+          }
+          await db.runAsync(
+            `UPDATE expenses
+             SET category = ?, icon = ?, title = ?, amount_cents = ?,
+                 type = ?, spent_at = ?, notes = ?,
+                 created_at = COALESCE(?, created_at)
+             WHERE id = ? AND user_id = ?`,
+            [
+              exp.category,
+              icon,
+              exp.title,
+              exp.amountCents,
+              exp.type,
+              exp.spentAt,
+              exp.notes,
+              exp.createdAt ?? null,
+              expId,
+              userId,
+            ]
+          );
+          duplicatesUpdated += 1;
+        } else {
+          const result = await db.runAsync(
+            `INSERT OR IGNORE INTO expenses (
+               id, user_id, category_id, category, icon, title, amount_cents, type,
+               spent_at, notes, bill_id, created_at
+             ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+            [
+              expId,
+              userId,
+              exp.category,
+              icon,
+              exp.title,
+              exp.amountCents,
+              exp.type,
+              exp.spentAt,
+              exp.notes,
+              exp.createdAt ?? nowIso,
+            ]
+          );
+          if (result.changes > 0) {
+            existingExpenseIds.add(expId);
+            expensesImported += 1;
+          } else {
+            duplicatesSkipped += 1;
+          }
+        }
+      }
+    });
+
+    await NotificationService.syncBillReminders(userId).catch(() => {});
+
+    return {
+      billsImported,
+      expensesImported,
+      duplicatesSkipped,
+      duplicatesUpdated,
+      categoriesCreated,
+      mode,
+    };
   },
 
   async exportJsonBackup(userId: string): Promise<BackupExportSummary> {
@@ -559,11 +1056,14 @@ export const BackupService = {
     const fileName = `pulsespend_backup_${todayIso}.json`;
     const serialized = JSON.stringify(payload, null, 2);
 
-    await saveAndShareTextFile(
+    const summaryLabel = `${bills.length} ${bills.length === 1 ? 'bill' : 'bills'} · ${expenses.length} ${expenses.length === 1 ? 'entry' : 'entries'}`;
+    const artifact = await persistTextExport(
+      userId,
       fileName,
       serialized,
       'application/json',
       'Export Pulsespeed Backup',
+      summaryLabel,
       'public.json'
     );
 
@@ -571,7 +1071,39 @@ export const BackupService = {
       billsCount: bills.length,
       expensesCount: expenses.length,
       fileName,
+      savedLocally: artifact.savedLocally,
+      artifact,
     };
+  },
+
+  async shareExportedFile(
+    artifact: ExportedFileArtifact
+  ): Promise<{ shared: boolean; reason?: 'unavailable' | 'missing' | 'canceled' }> {
+    if (Platform.OS === 'web') {
+      return { shared: false, reason: 'unavailable' };
+    }
+
+    if (!artifact.shareUri) {
+      return { shared: false, reason: 'missing' };
+    }
+
+    const file = new File(artifact.shareUri);
+    if (!file.exists) {
+      return { shared: false, reason: 'missing' };
+    }
+
+    const canShare = await isAvailableAsync();
+    if (!canShare) {
+      return { shared: false, reason: 'unavailable' };
+    }
+
+    await shareAsync(artifact.shareUri, {
+      mimeType: artifact.mimeType,
+      dialogTitle: artifact.dialogTitle,
+      UTI: artifact.uti,
+    });
+
+    return { shared: true };
   },
 
   async pickAndParseBackup(): Promise<ParsedBackupPayload | null> {
@@ -586,12 +1118,7 @@ export const BackupService = {
     }
 
     const asset = picked.assets[0];
-    let rawText = '';
-    if (Platform.OS === 'web' && asset.file) {
-      rawText = await asset.file.text();
-    } else {
-      rawText = await new File(asset.uri).text();
-    }
+    const rawText = await readPickedTextAsset(asset);
 
     return validateBackupPayload(rawText);
   },

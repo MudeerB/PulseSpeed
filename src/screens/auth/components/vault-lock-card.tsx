@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
+  cancelAnimation,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -73,9 +74,15 @@ export function VaultLockCard({
       pulseScale.set(withRepeat(withTiming(1.26, { duration: 1800, easing: EASE_PULSE }), -1, false));
       pulseOpacity.set(withRepeat(withTiming(0, { duration: 1800, easing: EASE_PULSE }), -1, false));
     } else {
+      cancelAnimation(pulseScale);
+      cancelAnimation(pulseOpacity);
       pulseScale.set(0.95);
       pulseOpacity.set(0);
     }
+    return () => {
+      cancelAnimation(pulseScale);
+      cancelAnimation(pulseOpacity);
+    };
   }, [effectiveMode, pulseOpacity, pulseScale, reducedMotion]);
 
   const pulseRingStyle = useAnimatedStyle(() => ({

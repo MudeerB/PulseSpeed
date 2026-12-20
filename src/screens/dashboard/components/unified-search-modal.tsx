@@ -28,6 +28,7 @@ import {
   PulseShadows,
   PulseSpacing,
 } from '@/constants/theme';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { CloseIcon } from '@/screens/auth/components/auth-icons';
 import {
   CategoryIcon,
@@ -66,6 +67,8 @@ function UnifiedSearchSheet({
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   const [query, setQuery] = useState('');
+  const debouncedQuery = useDebouncedValue(query, 220);
+  const effectiveQuery = query.trim() === '' ? '' : debouncedQuery;
   const [scope, setScope] = useState<SearchScope>('all');
   const [results, setResults] = useState<UnifiedSearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -101,31 +104,28 @@ function UnifiedSearchSheet({
   };
 
   useEffect(() => {
-    if (!userId || !query.trim()) {
+    if (!userId || !effectiveQuery.trim()) {
       return;
     }
 
     let cancelled = false;
-    const timer = setTimeout(() => {
-      void LedgerService.searchAll(userId, query)
-        .then((rows) => {
-          if (!cancelled) {
-            setResults(rows);
-          }
-        })
-        .catch(() => {
-          if (!cancelled) setResults([]);
-        })
-        .finally(() => {
-          if (!cancelled) setIsSearching(false);
-        });
-    }, 120);
+    void LedgerService.searchAll(userId, effectiveQuery)
+      .then((rows) => {
+        if (!cancelled) {
+          setResults(rows);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setResults([]);
+      })
+      .finally(() => {
+        if (!cancelled) setIsSearching(false);
+      });
 
     return () => {
       cancelled = true;
-      clearTimeout(timer);
     };
-  }, [query, userId]);
+  }, [effectiveQuery, userId]);
 
   const backdropStyle = useAnimatedStyle(() => ({
     opacity: backdropOpacity.get(),

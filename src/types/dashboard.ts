@@ -134,6 +134,7 @@ export interface DashboardTransaction {
   spentAt?: string;
   recurrence?: BillRecurrence;
   paidAt?: string | null;
+  createdAt?: string;
   notes?: string | null;
 }
 

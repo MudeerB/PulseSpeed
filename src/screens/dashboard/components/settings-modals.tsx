@@ -381,7 +381,6 @@ export function CsvExportModal({
   onClose: () => void;
 }) {
   const [range, setRange] = useState<CsvExportRange>('all');
-  const [busy, setBusy] = useState(false);
 
   return (
     <SheetWrapper
@@ -418,26 +417,17 @@ export function CsvExportModal({
       </View>
 
       <Pressable
-        disabled={busy}
-        onPress={async () => {
-          if (busy) return;
-          setBusy(true);
-          try {
-            await onExport(range);
-            onClose();
-          } finally {
-            setBusy(false);
-          }
+        onPress={() => {
+          const selectedRange = range;
+          onClose();
+          void onExport(selectedRange);
         }}
         style={({ pressed }) => [
           styles.primaryBtn,
           pressed && styles.primaryBtnPressed,
-          busy && styles.disabledOpacity,
         ]}
       >
-        <Text style={styles.primaryBtnText}>
-          {busy ? 'Preparing CSV...' : 'Export CSV Spreadsheet'}
-        </Text>
+        <Text style={styles.primaryBtnText}>Export CSV Spreadsheet</Text>
       </Pressable>
     </SheetWrapper>
   );

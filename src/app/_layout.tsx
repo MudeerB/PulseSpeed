@@ -48,6 +48,7 @@ export default function RootLayout() {
         >
           <Stack.Screen name="index" />
           <Stack.Screen name="dashboard" />
+          <Stack.Screen name="all-expenses" />
           <Stack.Screen name="subscriptions" />
         </Stack>
       </SafeAreaProvider>

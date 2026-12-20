@@ -2,22 +2,19 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { PulseColors, PulseFonts, PulseRadius, PulseShadows, PulseSpacing } from '@/constants/theme';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { LedgerService } from '@/services/ledger-service';
-import { RecurringPlanService } from '@/services/recurring-plan-service';
 import {
   buildAllMonthsSeries,
   buildCurrentWeekAnalytics,
   buildMonthlyTopExpenses,
   buildMonthlyWeeklyBreakdown,
-  buildUpcomingWeekCommitments,
   formatDashboardMoney,
-  formatDisplayDate,
   formatHourWindow,
   getCurrentMonthKey,
   getMonthDateRange,
   getTimeOfDayTag,
   getWeekDateRange,
-  resolveMonthlyLimitForMonth,
 } from '@/utils/dashboard-ledger';
 import {
   ArrowDownIcon,
@@ -34,7 +31,6 @@ import {
   ComputedMetrics,
   DashboardState,
   HourlySpendSummary,
-  RecurringPlanRecord,
   TopExpenseItem,
 } from '@/types/dashboard';
 
@@ -58,7 +54,6 @@ export function AnalyticsView({
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
   const [selectedWeekIdx, setSelectedWeekIdx] = useState<number | null>(null);
   const [hourlyStats, setHourlyStats] = useState<HourlySpendSummary | null>(null);
-  const [recurringPlans, setRecurringPlans] = useState<RecurringPlanRecord[]>([]);
 
   const { currency, hideBalances, analyticsPeriod } = state;
   const period = analyticsPeriod === 'month' ? 'month' : 'week';
@@ -82,12 +77,7 @@ export function AnalyticsView({
     (best, d) => (d.amount > best.amount ? d : best),
     weekly.days[0]
   );
-  const weekDailyAvg = weekExpenses / 7;
   const weekNet = weekIncome - weekExpenses;
-  const weekBudgetPct = Math.min(
-    100,
-    Math.round((weekExpenses / Math.max(1, state.monthlyLimit / 4)) * 100)
-  );
 
   // Monthly real SQLite calculation
   const monthWeeks = buildMonthlyWeeklyBreakdown(state.transactions, selectedMonth);
@@ -96,21 +86,11 @@ export function AnalyticsView({
       ? selectedWeekIdx
       : null;
   const maxWeekVal = Math.max(1, ...monthWeeks.map((w) => w.amount));
-  const weeklyAvg = selectedMonth.amount / monthWeeks.length;
   const peakWeek = monthWeeks.reduce(
     (best, w) => (w.amount > best.amount ? w : best),
     monthWeeks[0]
   );
   const focusedWeek = validWeekIdx !== null ? monthWeeks[validWeekIdx] : null;
-  const selectedMonthLimit = resolveMonthlyLimitForMonth(
-    selectedMonth.key,
-    state.monthlyLimitsByMonth,
-    state.monthlyLimit
-  );
-  const monthBudgetPct =
-    selectedMonthLimit > 0
-      ? Math.min(100, Math.round((selectedMonth.amount / selectedMonthLimit) * 100))
-      : 0;
   const deltaPct =
     prevMonth && prevMonth.amount > 0
       ? Math.round(((selectedMonth.amount - prevMonth.amount) / prevMonth.amount) * 100)
@@ -119,12 +99,13 @@ export function AnalyticsView({
     ? `${deltaPct >= 0 ? '+' : ''}${deltaPct}% vs ${prevMonth.short} ${prevMonth.year}`
     : 'Start of archive';
 
-  const daysInMonth = new Date(selectedMonth.year, selectedMonth.monthIdx + 1, 0).getDate();
-
   const activeRange =
     period === 'week'
       ? getWeekDateRange()
       : getMonthDateRange(selectedMonth.year, selectedMonth.monthIdx);
+
+  const debouncedStartDate = useDebouncedValue(activeRange.startDate, 150);
+  const debouncedEndDate = useDebouncedValue(activeRange.endDate, 150);
 
   useEffect(() => {
     if (!userId) return;
@@ -133,8 +114,8 @@ export function AnalyticsView({
       try {
         const summary = await LedgerService.getHourlySpendStats(
           userId,
-          activeRange.startDate,
-          activeRange.endDate
+          debouncedStartDate,
+          debouncedEndDate
         );
         if (!cancelled) {
           setHourlyStats(summary);
@@ -147,51 +128,27 @@ export function AnalyticsView({
     return () => {
       cancelled = true;
     };
-  }, [userId, activeRange.startDate, activeRange.endDate, state.transactions]);
-
-  useEffect(() => {
-    if (!userId) return;
-    let cancelled = false;
-    RecurringPlanService.listPlans(userId)
-      .then((plans) => {
-        if (!cancelled) {
-          setRecurringPlans(plans);
-        }
-      })
-      .catch((err) => {
-        console.warn('Failed to load recurring plans for week analytics', err);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [userId, state.transactions]);
+  }, [userId, debouncedStartDate, debouncedEndDate, state.transactions]);
 
   const activeHourlyStats = userId ? hourlyStats : null;
-  const weekCommitments = buildUpcomingWeekCommitments(
-    state.transactions,
-    userId ? recurringPlans : []
-  );
   const peakHourBucket = activeHourlyStats?.peakHour ?? null;
   const hourlyAllBuckets = activeHourlyStats?.allHours ?? [];
   const maxHourlyAvg = Math.max(
     1,
     ...hourlyAllBuckets.map((bucket) => bucket.dailyAvgAmount)
   );
-  const topHourBuckets = activeHourlyStats?.topHours ?? [];
-  const monthDailyAvg = selectedMonth.amount / daysInMonth;
   const monthNet = selectedMonth.income - selectedMonth.amount;
 
   const activeTotalSpent = period === 'week' ? weekExpenses : selectedMonth.amount;
   const activeTotalIncome = period === 'week' ? weekIncome : selectedMonth.income;
-  const activeCategoryTotals =
-    period === 'week' ? weekly.categoryTotals : selectedMonth.categoryTotals;
 
   const topExpenses: TopExpenseItem[] =
     period === 'week'
       ? weekly.topExpenses
       : buildMonthlyTopExpenses(state.transactions, selectedMonth.key);
 
-  const categoryEntries = Object.entries(activeCategoryTotals).sort((a, b) => b[1] - a[1]);
+  const activeNet = period === 'week' ? weekNet : monthNet;
+  const activeExpenseCount = period === 'week' ? weekly.expenseCount : selectedMonth.txCount;
 
   return (
     <View style={[styles.root, embeddedInInsights && styles.rootEmbedded]}>
@@ -323,100 +280,59 @@ export function AnalyticsView({
         </View>
       ) : null}
 
-      {/* 2-Card Summary Grid */}
+      {/* Side-by-Side 2-Card Summary Grid */}
       <View style={styles.kpiRow}>
         {/* Total Spent */}
         <View style={styles.kpiCard}>
-          <View style={styles.kpiTop}>
-            <View style={styles.kpiIconRow}>
-              <View style={[styles.kpiIconCircle, { backgroundColor: PulseColors.cobalt[100] }]}>
-                <ArrowUpIcon size={18} color={PulseColors.cobalt[600]} />
-              </View>
-              <Text style={styles.kpiLabel}>Total Spent</Text>
+          <View style={styles.kpiIconRow}>
+            <View style={[styles.kpiIconCircle, { backgroundColor: PulseColors.cobalt[100] }]}>
+              <ArrowUpIcon size={15} color={PulseColors.cobalt[600]} />
             </View>
-            <View
-              style={[
-                styles.kpiBadge,
-                {
-                  backgroundColor:
-                    period === 'week'
-                      ? PulseColors.cobalt[100]
-                      : prevMonth
-                        ? deltaPct <= 0
-                          ? PulseColors.semantic.emerald50
-                          : '#FFF1F2'
-                        : PulseColors.cobalt[100],
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.kpiBadgeText,
-                  {
-                    color:
-                      period === 'week'
-                        ? PulseColors.cobalt[600]
-                        : prevMonth
-                          ? deltaPct <= 0
-                            ? PulseColors.semantic.emerald600
-                            : PulseColors.semantic.rose600
-                          : PulseColors.cobalt[600],
-                  },
-                ]}
-              >
-                {period === 'week'
-                  ? 'This Week'
-                  : prevMonth
-                    ? `${deltaPct >= 0 ? '+' : ''}${deltaPct}% MoM`
-                    : `${selectedMonth.short} ${selectedMonth.year}`}
-              </Text>
-            </View>
+            <Text style={styles.kpiLabel} numberOfLines={1}>
+              Total Spent
+            </Text>
           </View>
 
-          <Text style={styles.kpiAmount}>
+          <Text style={styles.kpiAmount} numberOfLines={1} adjustsFontSizeToFit>
             {formatDashboardMoney(activeTotalSpent, currency, hideBalances)}
           </Text>
-          <Text style={styles.kpiDetail}>
-            {period === 'week'
-              ? `${weekly.expenseCount} ${weekly.expenseCount === 1 ? 'expense' : 'expenses'} · ${formatDashboardMoney(weekDailyAvg, currency, hideBalances)}/day avg`
-              : `${selectedMonth.txCount} ${selectedMonth.txCount === 1 ? 'expense' : 'expenses'} · ${formatDashboardMoney(monthDailyAvg, currency, hideBalances)}/day avg`}
+          <Text style={styles.kpiDetail} numberOfLines={1}>
+            {activeExpenseCount} {activeExpenseCount === 1 ? 'expense' : 'expenses'}
           </Text>
         </View>
 
         {/* Total Income */}
         <View style={styles.kpiCard}>
-          <View style={styles.kpiTop}>
-            <View style={styles.kpiIconRow}>
-              <View
-                style={[
-                  styles.kpiIconCircle,
-                  { backgroundColor: PulseColors.semantic.emerald50 },
-                ]}
-              >
-                <ArrowDownIcon size={18} color={PulseColors.semantic.emerald600} />
-              </View>
-              <Text style={styles.kpiLabel}>Total Income</Text>
-            </View>
+          <View style={styles.kpiIconRow}>
             <View
-              style={[styles.kpiBadge, { backgroundColor: PulseColors.semantic.emerald50 }]}
+              style={[
+                styles.kpiIconCircle,
+                { backgroundColor: PulseColors.semantic.emerald50 },
+              ]}
             >
-              <Text style={[styles.kpiBadgeText, { color: PulseColors.semantic.emerald600 }]}>
-                {period === 'week'
-                  ? 'Weekly'
-                  : selectedMonth.isCurrent
-                    ? 'Monthly · Live'
-                    : `${selectedMonth.short} ${selectedMonth.year}`}
-              </Text>
+              <ArrowDownIcon size={15} color={PulseColors.semantic.emerald600} />
             </View>
+            <Text style={styles.kpiLabel} numberOfLines={1}>
+              Total Income
+            </Text>
           </View>
 
-          <Text style={styles.kpiAmount}>
+          <Text
+            style={[styles.kpiAmount, { color: PulseColors.semantic.emerald600 }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
             {formatDashboardMoney(activeTotalIncome, currency, hideBalances)}
           </Text>
-          <Text style={styles.kpiDetail}>
-            {period === 'week'
-              ? `Last 7 days inflow · Net ${hideBalances ? '••••' : `${weekNet >= 0 ? '+' : '-'}${formatDashboardMoney(Math.abs(weekNet), currency, false)}`}`
-              : `${selectedMonth.label} inflow · Net ${hideBalances ? '••••' : `${monthNet >= 0 ? '+' : '-'}${formatDashboardMoney(Math.abs(monthNet), currency, false)}`}`}
+          <Text style={styles.kpiDetail} numberOfLines={1}>
+            Net{' '}
+            {hideBalances
+              ? '••••'
+              : `${activeNet >= 0 ? '+' : '-'}${formatDashboardMoney(
+                  Math.abs(activeNet),
+                  currency,
+                  false
+                )}`}
           </Text>
         </View>
       </View>
@@ -546,44 +462,6 @@ export function AnalyticsView({
                 );
               })}
         </View>
-
-        {/* 3-Stat Summary Strip */}
-        <View style={styles.summaryStrip}>
-          <View style={styles.summaryBox}>
-            <Text style={styles.summaryLabel}>
-              {period === 'week' ? 'Daily Avg' : 'Weekly Avg'}
-            </Text>
-            <Text style={styles.summaryValue}>
-              {formatDashboardMoney(
-                period === 'week' ? weekDailyAvg : weeklyAvg,
-                currency,
-                hideBalances
-              )}
-            </Text>
-          </View>
-          <View style={styles.summaryBox}>
-            <Text style={styles.summaryLabel}>
-              {period === 'week'
-                ? `Peak (${peakWeekDay.dayShort})`
-                : `Peak (${peakWeek.short})`}
-            </Text>
-            <Text style={styles.summaryValue}>
-              {formatDashboardMoney(
-                period === 'week' ? peakWeekDay.amount : peakWeek.amount,
-                currency,
-                hideBalances
-              )}
-            </Text>
-          </View>
-          <View style={styles.summaryBox}>
-            <Text style={styles.summaryLabel}>
-              {period === 'week' ? 'Weekly Pace' : 'Budget Used'}
-            </Text>
-            <Text style={[styles.summaryValue, { color: PulseColors.cobalt[600] }]}>
-              {period === 'week' ? `${weekBudgetPct}%` : `${monthBudgetPct}%`}
-            </Text>
-          </View>
-        </View>
       </View>
 
       {/* Peak Spending Hour Card */}
@@ -627,39 +505,6 @@ export function AnalyticsView({
               </Text>
             </View>
 
-            <View style={[styles.summaryStrip, { marginTop: 14 }]}>
-              <View style={styles.summaryBox}>
-                <Text style={styles.summaryLabel}>Avg / Day</Text>
-                <Text style={[styles.summaryValue, { color: PulseColors.cobalt[600] }]}>
-                  {formatDashboardMoney(
-                    peakHourBucket.dailyAvgAmount,
-                    currency,
-                    hideBalances
-                  )}
-                </Text>
-              </View>
-              <View style={styles.summaryBox}>
-                <Text style={styles.summaryLabel}>Avg / Entry</Text>
-                <Text style={styles.summaryValue}>
-                  {formatDashboardMoney(
-                    peakHourBucket.avgTxAmount,
-                    currency,
-                    hideBalances
-                  )}
-                </Text>
-              </View>
-              <View style={styles.summaryBox}>
-                <Text style={styles.summaryLabel}>Hour Total</Text>
-                <Text style={styles.summaryValue}>
-                  {formatDashboardMoney(
-                    peakHourBucket.totalAmount,
-                    currency,
-                    hideBalances
-                  )}
-                </Text>
-              </View>
-            </View>
-
             <View style={styles.hourlyChartWrap}>
               <View style={styles.hourlyBarsRow}>
                 {hourlyAllBuckets.map((bucket) => {
@@ -695,94 +540,6 @@ export function AnalyticsView({
                 <Text style={styles.hourlyAxisLabel}>11p</Text>
               </View>
             </View>
-
-            {topHourBuckets.length > 1 ? (
-              <View style={styles.hourlyTopList}>
-                {topHourBuckets.map((bucket, idx) => (
-                  <View
-                    key={bucket.hour}
-                    style={[
-                      styles.hourlyTopRow,
-                      idx < topHourBuckets.length - 1 && styles.topExpDivider,
-                    ]}
-                  >
-                    <View style={styles.hourlyTopLeft}>
-                      <View
-                        style={[
-                          styles.hourlyRankBadge,
-                          idx === 0 && styles.hourlyRankBadgePeak,
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.hourlyRankText,
-                            idx === 0 && styles.hourlyRankTextPeak,
-                          ]}
-                        >
-                          #{idx + 1}
-                        </Text>
-                      </View>
-                      <View>
-                        <Text style={styles.hourlyTopWindow}>
-                          {formatHourWindow(bucket.hour)}
-                        </Text>
-                        <Text style={styles.hourlyTopSub}>
-                          {bucket.txCount} {bucket.txCount === 1 ? 'entry' : 'entries'} ·{' '}
-                          {bucket.sharePct}% share
-                        </Text>
-                      </View>
-                    </View>
-                    <View style={styles.topExpRight}>
-                      <Text style={styles.topExpAmount}>
-                        {formatDashboardMoney(
-                          bucket.dailyAvgAmount,
-                          currency,
-                          hideBalances
-                        )}
-                        /day
-                      </Text>
-                      <Text style={styles.topExpShare}>
-                        {formatDashboardMoney(bucket.totalAmount, currency, hideBalances)} total
-                      </Text>
-                    </View>
-                  </View>
-                ))}
-              </View>
-            ) : null}
-          </View>
-        )}
-      </View>
-
-      {/* By Category Card */}
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>By Category</Text>
-        <Text style={[styles.cardSubtitle, { marginBottom: 16 }]}>
-          {period === 'week'
-            ? 'Where your money is going this week'
-            : `Category breakdown for ${selectedMonth.label}`}
-        </Text>
-
-        {categoryEntries.length === 0 ? (
-          <Text style={styles.emptyNote}>Add expenses to view category breakdown.</Text>
-        ) : (
-          <View style={styles.catList}>
-            {categoryEntries.map(([cat, amount]) => {
-              const share = Math.round((amount / Math.max(1, activeTotalSpent)) * 100);
-              return (
-                <View key={cat}>
-                  <View style={styles.catRowTop}>
-                    <Text style={styles.catName}>{cat}</Text>
-                    <Text style={styles.catAmount}>
-                      {formatDashboardMoney(amount, currency, hideBalances)}{' '}
-                      <Text style={styles.catShare}>({share}%)</Text>
-                    </Text>
-                  </View>
-                  <View style={styles.catTrack}>
-                    <View style={[styles.catFill, { width: `${share}%` }]} />
-                  </View>
-                </View>
-              );
-            })}
           </View>
         )}
       </View>
@@ -836,66 +593,6 @@ export function AnalyticsView({
           </View>
         )}
       </View>
-
-      {/* Due & Scheduled This Week Card (Bills, EMIs & Subscriptions) */}
-      {period === 'week' ? (
-        <View style={styles.card}>
-          <View style={styles.topExpHeader}>
-            <Text style={styles.cardTitle}>Due & Scheduled This Week</Text>
-            <Text style={styles.topExpBadge}>
-              {formatDashboardMoney(weekCommitments.totalAmount, currency, hideBalances)}
-            </Text>
-          </View>
-          <Text style={[styles.cardSubtitle, { marginBottom: 10 }]}>
-            Unpaid bills & upcoming EMIs / subscriptions in the next 7 days (separate from paid spend)
-          </Text>
-
-          {weekCommitments.items.length === 0 ? (
-            <Text style={styles.emptyNote}>
-              No unpaid bills, EMIs, or subscriptions scheduled in the next 7 days.
-            </Text>
-          ) : (
-            <View>
-              {weekCommitments.items.map((item, idx) => (
-                <View
-                  key={item.id}
-                  style={[
-                    styles.topExpRow,
-                    idx < weekCommitments.items.length - 1 && styles.topExpDivider,
-                  ]}
-                >
-                  <View style={styles.topExpLeft}>
-                    <View style={styles.topExpIcon}>
-                      <CategoryIcon iconKey={item.icon} size={18} color="#339AF8" />
-                    </View>
-                    <View style={styles.topExpCopy}>
-                      <Text style={styles.topExpTitle} numberOfLines={1}>
-                        {item.title}
-                      </Text>
-                      <Text style={styles.topExpSub} numberOfLines={1}>
-                        {item.kind} · {item.isOverdue ? 'Overdue' : formatDisplayDate(item.dueDate)}
-                      </Text>
-                    </View>
-                  </View>
-                  <View style={styles.topExpRight}>
-                    <Text style={styles.topExpAmount}>
-                      {formatDashboardMoney(item.amount, currency, hideBalances)}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.topExpShare,
-                        item.isOverdue && { color: PulseColors.semantic.rose600 },
-                      ]}
-                    >
-                      {item.isOverdue ? 'Action needed' : 'Scheduled'}
-                    </Text>
-                  </View>
-                </View>
-              ))}
-            </View>
-          )}
-        </View>
-      ) : null}
 
       <MonthPickerModal
         visible={monthPickerOpen}
@@ -1061,62 +758,51 @@ const styles = StyleSheet.create({
     color: PulseColors.surface.white,
   },
   kpiRow: {
-    gap: 12,
+    flexDirection: 'row',
+    gap: 10,
   },
   kpiCard: {
+    flex: 1,
+    minWidth: 0,
     backgroundColor: PulseColors.surface.white,
-    borderRadius: 22,
-    padding: 18,
+    borderRadius: 20,
+    padding: 14,
     borderWidth: 1,
     borderColor: '#F1F5F9',
     boxShadow: PulseShadows.heroCard,
     elevation: 5,
   },
-  kpiTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
   kpiIconRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
+    marginBottom: 8,
   },
   kpiIconCircle: {
-    width: 40,
-    height: 40,
+    width: 28,
+    height: 28,
     borderRadius: PulseRadius.full,
     alignItems: 'center',
     justifyContent: 'center',
   },
   kpiLabel: {
+    flex: 1,
     fontFamily: PulseFonts.semiBold,
-    fontSize: 13.5,
-    color: PulseColors.ink[500],
-  },
-  kpiBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: PulseRadius.full,
-  },
-  kpiBadgeText: {
-    fontFamily: PulseFonts.semiBold,
-    fontSize: 11.5,
-    fontVariant: ['tabular-nums'],
+    fontSize: 12.5,
+    color: PulseColors.ink[600],
   },
   kpiAmount: {
     fontFamily: PulseFonts.bold,
-    fontSize: 26,
+    fontSize: 21,
     color: PulseColors.ink[950],
     letterSpacing: -0.5,
     fontVariant: ['tabular-nums'],
   },
   kpiDetail: {
     fontFamily: PulseFonts.regular,
-    fontSize: 12,
+    fontSize: 11.5,
     color: PulseColors.ink[500],
-    marginTop: 8,
+    marginTop: 4,
     fontVariant: ['tabular-nums'],
   },
   card: {
@@ -1213,67 +899,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: PulseColors.ink[500],
     fontVariant: ['tabular-nums'],
-  },
-  summaryStrip: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 18,
-    paddingTop: 14,
-    borderTopWidth: 1,
-    borderTopColor: PulseColors.surface.divider,
-  },
-  summaryBox: {
-    flex: 1,
-    backgroundColor: PulseColors.surface.subtle,
-    borderRadius: PulseRadius.input,
-    padding: 10,
-    alignItems: 'center',
-  },
-  summaryLabel: {
-    fontFamily: PulseFonts.medium,
-    fontSize: 11,
-    color: PulseColors.ink[600],
-  },
-  summaryValue: {
-    fontFamily: PulseFonts.semiBold,
-    fontSize: 13,
-    color: PulseColors.ink[950],
-    marginTop: 2,
-    fontVariant: ['tabular-nums'],
-  },
-  catList: {
-    gap: 14,
-  },
-  catRowTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 6,
-  },
-  catName: {
-    fontFamily: PulseFonts.semiBold,
-    fontSize: 13,
-    color: PulseColors.ink[950],
-  },
-  catAmount: {
-    fontFamily: PulseFonts.semiBold,
-    fontSize: 13,
-    color: PulseColors.ink[950],
-    fontVariant: ['tabular-nums'],
-  },
-  catShare: {
-    fontFamily: PulseFonts.regular,
-    color: PulseColors.ink[500],
-  },
-  catTrack: {
-    height: 8,
-    borderRadius: PulseRadius.full,
-    backgroundColor: PulseColors.surface.subtle,
-    overflow: 'hidden',
-  },
-  catFill: {
-    height: '100%',
-    borderRadius: PulseRadius.full,
-    backgroundColor: PulseColors.cobalt[500],
   },
   topExpHeader: {
     flexDirection: 'row',
@@ -1438,56 +1063,5 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     color: PulseColors.ink[500],
     fontVariant: ['tabular-nums'],
-  },
-  hourlyTopList: {
-    marginTop: 14,
-    paddingTop: 6,
-    borderTopWidth: 1,
-    borderTopColor: PulseColors.surface.divider,
-  },
-  hourlyTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 10,
-    gap: 10,
-  },
-  hourlyTopLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-  },
-  hourlyRankBadge: {
-    width: 28,
-    height: 28,
-    borderRadius: PulseRadius.full,
-    backgroundColor: PulseColors.surface.subtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  hourlyRankBadgePeak: {
-    backgroundColor: PulseColors.cobalt[100],
-  },
-  hourlyRankText: {
-    fontFamily: PulseFonts.semiBold,
-    fontSize: 11.5,
-    color: PulseColors.ink[500],
-    fontVariant: ['tabular-nums'],
-  },
-  hourlyRankTextPeak: {
-    color: PulseColors.cobalt[600],
-  },
-  hourlyTopWindow: {
-    fontFamily: PulseFonts.semiBold,
-    fontSize: 13.5,
-    color: PulseColors.ink[950],
-    fontVariant: ['tabular-nums'],
-  },
-  hourlyTopSub: {
-    fontFamily: PulseFonts.regular,
-    fontSize: 11.5,
-    color: PulseColors.ink[500],
-    marginTop: 1,
   },
 });

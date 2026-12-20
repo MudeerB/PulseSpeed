@@ -73,6 +73,8 @@ interface SettingsViewProps {
   onChangeBillReminderMode: (mode: BillReminderMode) => Promise<void>;
   onSendTestReminder: () => Promise<void>;
   onExportCsv: (range: CsvExportRange) => Promise<void>;
+  onImportCsv: () => Promise<void>;
+  onImportExternalCsv: () => void;
   onExportBackup: () => Promise<void>;
   onRestoreBackup: () => Promise<void>;
   onClearLedgerData: () => Promise<void>;
@@ -97,6 +99,8 @@ export function SettingsView({
   onChangeBillReminderMode,
   onSendTestReminder,
   onExportCsv,
+  onImportCsv,
+  onImportExternalCsv,
   onExportBackup,
   onRestoreBackup,
   onClearLedgerData,
@@ -111,9 +115,9 @@ export function SettingsView({
   const [reminderModalOpen, setReminderModalOpen] = useState(false);
   const [csvModalOpen, setCsvModalOpen] = useState(false);
   const [changePinOpen, setChangePinOpen] = useState(false);
-  const [backupBusy, setBackupBusy] = useState<'json_export' | 'json_restore' | null>(
-    null
-  );
+  const [backupBusy, setBackupBusy] = useState<
+    'json_export' | 'json_restore' | 'csv_import' | null
+  >(null);
 
   const handleToggleBiometrics = async (enabled: boolean) => {
     const res = await AuthService.setBiometricsEnabled(enabled);
@@ -271,25 +275,56 @@ export function SettingsView({
         />
 
         <SettingsRow
-          icon={<UploadIcon size={18} color={PulseColors.cobalt[600]} />}
+          icon={<DownloadIcon size={18} color={PulseColors.cobalt[600]} />}
           iconBg={PulseColors.cobalt[100]}
-          title="Export Backup"
+          title="Import CSV"
+          subtitle="Pulsespeed backup CSV"
           rightElement={
-            backupBusy === 'json_export' ? (
+            backupBusy === 'csv_import' ? (
               <ActivityIndicator size="small" color={PulseColors.cobalt[600]} />
             ) : undefined
           }
-          showChevron={backupBusy !== 'json_export'}
+          showChevron={backupBusy !== 'csv_import'}
           disabled={backupBusy !== null}
           showDivider
           onPress={async () => {
             if (backupBusy) return;
-            setBackupBusy('json_export');
+            setBackupBusy('csv_import');
             try {
-              await onExportBackup();
+              await onImportCsv();
             } finally {
               setBackupBusy(null);
             }
+          }}
+        />
+
+        <SettingsRow
+          icon={<DocumentIcon size={18} color={PulseColors.cobalt[600]} />}
+          iconBg={PulseColors.cobalt[100]}
+          title="Import External CSV"
+          subtitle="PhonePe & other statements"
+          showChevron
+          disabled={backupBusy !== null}
+          showDivider
+          onPress={() => {
+            if (backupBusy) return;
+            if (Platform.OS !== 'web') {
+              Haptics.selectionAsync().catch(() => {});
+            }
+            onImportExternalCsv();
+          }}
+        />
+
+        <SettingsRow
+          icon={<UploadIcon size={18} color={PulseColors.cobalt[600]} />}
+          iconBg={PulseColors.cobalt[100]}
+          title="Export Backup"
+          showChevron
+          disabled={backupBusy !== null}
+          showDivider
+          onPress={() => {
+            if (backupBusy) return;
+            void onExportBackup();
           }}
         />
 

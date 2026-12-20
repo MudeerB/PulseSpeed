@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { LinearGradient } from 'expo-linear-gradient';
+import { router } from 'expo-router';
 import { ComponentRef, useEffect, useRef, useState } from 'react';
 import {
   NativeScrollEvent,
@@ -24,13 +24,16 @@ import Animated, {
 import { PulseColors, PulseFonts, PulseRadius, PulseShadows, PulseSpacing } from '@/constants/theme';
 import {
   formatDashboardMoney,
-  formatDashboardMoneyCompact,
   getCurrentMonthFullLabel,
-  getRemainingDaysInCurrentMonth,
+  getCurrentMonthKey,
+  getTransactionIsoDate,
 } from '@/utils/dashboard-ledger';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { CloseIcon, EyeIcon } from '@/screens/auth/components/auth-icons';
 import {
+  ArrowDownIcon,
   ArrowsUpDownIcon,
+  ArrowUpIcon,
   CalendarIcon,
   CategoryIcon,
   CheckMarkIcon,
@@ -59,7 +62,8 @@ interface HomeViewProps {
   onOpenAddIncome: () => void;
   onOpenAnalytics: () => void;
   onOpenBudgets: () => void;
-  onEditStartingBalance: () => void;
+  onOpenBills: () => void;
+  onEditStartingBalance?: () => void;
   onChangeFilter: (filter: TransactionFilter) => void;
   onChangeSearch: (query: string) => void;
   onSelectTransaction: (tx: DashboardTransaction) => void;
@@ -176,7 +180,7 @@ export function HomeView({
   onOpenAddIncome,
   onOpenAnalytics,
   onOpenBudgets,
-  onEditStartingBalance,
+  onOpenBills,
   onChangeFilter,
   onChangeSearch,
   onSelectTransaction,
@@ -191,7 +195,33 @@ export function HomeView({
   const searchInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const expensesSectionYRef = useRef(0);
   const [activeRailIndex, setActiveRailIndex] = useState(0);
-  const [visibleTxCount, setVisibleTxCount] = useState(20);
+  const [visibleTxCount] = useState(8);
+  const [localSearch, setLocalSearch] = useState(state.searchQuery);
+  const lastEmittedSearchRef = useRef(state.searchQuery);
+  const debouncedSearch = useDebouncedValue(localSearch, 200);
+
+  useEffect(() => {
+    if (state.searchQuery !== lastEmittedSearchRef.current) {
+      lastEmittedSearchRef.current = state.searchQuery;
+      setLocalSearch(state.searchQuery);
+    }
+  }, [state.searchQuery]);
+
+  useEffect(() => {
+    const nextValue = localSearch.trim() === '' ? '' : debouncedSearch;
+    if (nextValue !== lastEmittedSearchRef.current) {
+      lastEmittedSearchRef.current = nextValue;
+      onChangeSearch(nextValue);
+    }
+  }, [debouncedSearch, localSearch, onChangeSearch]);
+
+  const handleSearchChange = (text: string) => {
+    setLocalSearch(text);
+    if (text.trim() === '' && lastEmittedSearchRef.current !== '') {
+      lastEmittedSearchRef.current = '';
+      onChangeSearch('');
+    }
+  };
 
   useEffect(() => {
     if (searchOpen) {
@@ -223,23 +253,20 @@ export function HomeView({
   };
 
   const { currency, hideBalances } = state;
-  const isHighBudget = metrics.rawBudgetPercent >= 95;
-  const isTightBudget = metrics.rawBudgetPercent >= 80 && metrics.rawBudgetPercent < 95;
-
-  const remainingDays = getRemainingDaysInCurrentMonth();
   const currentMonthLabel = getCurrentMonthFullLabel();
-  const dailySafe = metrics.budgetRemaining / remainingDays;
+  const currentMonthKey = getCurrentMonthKey();
 
-  const sortedCategories = Object.entries(metrics.categoryTotals).sort(
-    (a, b) => b[1] - a[1]
-  );
-  const topCategory = sortedCategories[0] ?? null;
-  const topCategoryName = topCategory?.[0] ?? null;
-  const topCategoryAmount = topCategory?.[1] ?? 0;
-  const topCategoryShare =
-    metrics.totalExpenses > 0 && topCategoryAmount > 0
-      ? Math.round((topCategoryAmount / metrics.totalExpenses) * 100)
-      : 0;
+  const highestExpenseThisMonth = state.transactions
+    .filter(
+      (tx) =>
+        !tx.needAction &&
+        tx.type === 'expense' &&
+        getTransactionIsoDate(tx).slice(0, 7) === currentMonthKey
+    )
+    .reduce<DashboardTransaction | null>(
+      (best, tx) => (!best || tx.amount > best.amount ? tx : best),
+      null
+    );
 
   const dueCount = metrics.pendingBills.length;
   const nextBill = metrics.pendingBills[0] ?? null;
@@ -260,31 +287,30 @@ export function HomeView({
   });
 
   const visibleTransactions = filteredTransactions.slice(0, visibleTxCount);
-  const remainingTxCount = Math.max(0, filteredTransactions.length - visibleTransactions.length);
 
   return (
     <View style={styles.root}>
       {/* Hero Balance & Quick Action Duo */}
       <View style={styles.heroSection}>
         <View style={styles.heroTopRow}>
-          <Text style={styles.heroLabel}>Total Balance</Text>
+          <Text style={styles.heroLabel}>Left This Month</Text>
           <Pressable
             onPress={() => {
               if (Platform.OS !== 'web') {
                 Haptics.selectionAsync().catch(() => {});
               }
-              onEditStartingBalance();
+              onOpenBudgets();
             }}
             accessibilityRole="button"
-            accessibilityLabel={`Edit starting balance, currently ${formatDashboardMoney(
-              state.baseStartingBalance,
+            accessibilityLabel={`Edit monthly budget, currently ${formatDashboardMoney(
+              state.monthlyLimit,
               currency,
               hideBalances
             )}`}
             style={({ pressed }) => [styles.basePillBtn, pressed && styles.basePillBtnPressed]}
           >
             <Text style={styles.basePillText}>
-              Base {formatDashboardMoney(state.baseStartingBalance, currency, hideBalances)}
+              Budget {formatDashboardMoney(state.monthlyLimit, currency, hideBalances)}
             </Text>
           </Pressable>
         </View>
@@ -312,16 +338,20 @@ export function HomeView({
           {hideBalances
             ? 'Privacy mode active · Tap eye to reveal'
             : metrics.balance < 0
-              ? `Exceeded balance by ${formatDashboardMoney(
+              ? `Over budget by ${formatDashboardMoney(
                   Math.abs(metrics.balance),
                   currency,
                   false
                 )} · ${formatDashboardMoney(metrics.totalExpenses, currency, false)} spent`
-              : `${metrics.rawBudgetPercent}% of monthly budget · ${formatDashboardMoney(
+              : `${formatDashboardMoney(
                   metrics.totalExpenses,
                   currency,
                   false
-                )} spent`}
+                )} spent · ${formatDashboardMoney(
+                  metrics.totalIncome,
+                  currency,
+                  false
+                )} received`}
         </Text>
 
         {/* Quick Action Duo */}
@@ -371,192 +401,94 @@ export function HomeView({
           scrollEventThrottle={16}
           contentContainerStyle={styles.railContent}
         >
-          {/* Card 1: Monthly Budget */}
+          {/* Card 1: This Month Summary (Option 1 · Clean Split) */}
           <View style={[styles.insightCard, { width: railCardWidth }]}>
             <View>
               <View style={styles.cardHeader}>
                 <View style={styles.cardHeaderCopy}>
-                  <Text style={styles.cardTitle}>Monthly Budget</Text>
-                  <Text style={styles.cardSubtitle}>{currentMonthLabel} spending &amp; savings</Text>
+                  <Text style={styles.cardTitle}>{currentMonthLabel} Summary</Text>
+                  <Text style={styles.cardSubtitle}>This month&apos;s cashflow</Text>
                 </View>
-                <View
-                  style={[
-                    styles.cardBadge,
-                    isHighBudget
-                      ? styles.badgeRose
-                      : isTightBudget
-                        ? styles.badgeAmber
-                        : styles.badgeCobalt,
+                <Pressable
+                  onPress={onOpenAnalytics}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open Insights"
+                  style={({ pressed }) => [
+                    styles.analyticsPill,
+                    pressed && styles.analyticsPillPressed,
                   ]}
                 >
-                  <Text
-                    style={[
-                      styles.cardBadgeText,
-                      isHighBudget
-                        ? styles.textRose
-                        : isTightBudget
-                          ? styles.textAmber
-                          : styles.textCobalt,
-                    ]}
-                  >
-                    {metrics.rawBudgetPercent}% used
-                  </Text>
-                </View>
+                  <Text style={styles.analyticsPillText}>Insights</Text>
+                  <ChevronRightIcon size={13} color={PulseColors.cobalt[600]} />
+                </Pressable>
               </View>
 
-              <View style={styles.barsStack}>
-                {/* Bar 1: Budget Used */}
-                <View>
-                  <View style={styles.barLabelRow}>
-                    <Text style={styles.barLabel}>Budget Used</Text>
-                    <Text style={styles.barValMuted}>
-                      <Text style={styles.barValBold}>
-                        {formatDashboardMoney(metrics.totalExpenses, currency, hideBalances)}
-                      </Text>
-                      {' / '}
-                      {formatDashboardMoneyCompact(state.monthlyLimit, currency, hideBalances)}
-                    </Text>
-                  </View>
-                  <View style={styles.barTrackRow}>
-                    <View style={styles.barTrack}>
-                      {isHighBudget || isTightBudget ? (
-                        <View
-                          style={[
-                            styles.barFill,
-                            {
-                              width: `${Math.max(4, metrics.budgetPercent)}%`,
-                              backgroundColor: isHighBudget
-                                ? PulseColors.semantic.rose500
-                                : PulseColors.semantic.amber500,
-                            },
-                          ]}
-                        />
-                      ) : (
-                        <LinearGradient
-                          colors={['#244CE8', '#4B8AF9']}
-                          start={{ x: 0, y: 0 }}
-                          end={{ x: 1, y: 0 }}
-                          style={[
-                            styles.barFill,
-                            { width: `${Math.max(4, metrics.budgetPercent)}%` },
-                          ]}
-                        />
-                      )}
+              <View style={styles.splitRow}>
+                <View style={styles.splitColLeft}>
+                  <View style={styles.splitLabelRow}>
+                    <View style={[styles.splitIconCircle, styles.badgeCobalt]}>
+                      <ArrowUpIcon size={13} color={PulseColors.cobalt[600]} />
                     </View>
-                    <Text
-                      style={[
-                        styles.barPct,
-                        isHighBudget
-                          ? styles.textRose
-                          : isTightBudget
-                            ? styles.textAmber
-                            : styles.textCobalt,
-                      ]}
-                    >
-                      {metrics.rawBudgetPercent}%
-                    </Text>
+                    <Text style={styles.splitLabel}>Total Expense</Text>
                   </View>
+                  <Text
+                    style={styles.splitValue}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                  >
+                    {formatDashboardMoney(metrics.totalExpenses, currency, hideBalances)}
+                  </Text>
                 </View>
 
-                {/* Bar 2: Top Spending Category */}
-                <View>
-                  <View style={styles.barLabelRow}>
-                    <Text style={styles.barLabel} numberOfLines={1}>
-                      {topCategoryName ? `Top · ${topCategoryName}` : 'Top Category'}
-                    </Text>
-                    {topCategoryName ? (
-                      <Text style={styles.barValMuted}>
-                        <Text style={[styles.barValBold, styles.textCobalt]}>
-                          {formatDashboardMoney(topCategoryAmount, currency, hideBalances)}
-                        </Text>
-                        {' of '}
-                        {formatDashboardMoney(metrics.totalExpenses, currency, hideBalances)}
-                      </Text>
-                    ) : (
-                      <Text style={styles.barValMuted}>No paid spend yet</Text>
-                    )}
-                  </View>
-                  <View style={styles.barTrackRow}>
-                    <View style={styles.barTrack}>
-                      <View
-                        style={[
-                          styles.barFill,
-                          {
-                            width: `${topCategoryShare > 0 ? Math.max(8, topCategoryShare) : 0}%`,
-                            backgroundColor: PulseColors.cobalt[400],
-                          },
-                        ]}
-                      />
+                <View style={styles.splitDivider} />
+
+                <View style={styles.splitColRight}>
+                  <View style={styles.splitLabelRow}>
+                    <View style={[styles.splitIconCircle, styles.badgeEmerald]}>
+                      <ArrowDownIcon size={13} color={PulseColors.semantic.emerald600} />
                     </View>
-                    <Text
-                      style={[
-                        styles.barPct,
-                        topCategoryShare > 0 ? styles.textCobalt : { color: PulseColors.ink[500] },
-                      ]}
-                    >
-                      {topCategoryShare}%
-                    </Text>
+                    <Text style={styles.splitLabel}>Total Income</Text>
                   </View>
+                  <Text
+                    style={[styles.splitValue, styles.textEmerald]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                  >
+                    {formatDashboardMoney(
+                      metrics.totalIncome,
+                      currency,
+                      hideBalances,
+                      metrics.totalIncome > 0,
+                      'income'
+                    )}
+                  </Text>
                 </View>
               </View>
             </View>
 
-            {/* Footer Pace & Analytics Link */}
-            <View style={styles.cardFooter}>
-              <View style={styles.paceWrap}>
-                <View
-                  style={[
-                    styles.paceDot,
-                    {
-                      backgroundColor: hideBalances
-                        ? PulseColors.cobalt[500]
-                        : metrics.rawBudgetPercent >= 95
-                          ? PulseColors.semantic.rose500
-                          : metrics.rawBudgetPercent >= 80
-                            ? PulseColors.semantic.amber500
-                            : PulseColors.semantic.emerald500,
-                    },
-                  ]}
-                />
-                <Text style={styles.paceText} numberOfLines={1}>
-                  {hideBalances
-                    ? 'Hidden in privacy mode'
-                    : metrics.rawBudgetPercent >= 100
-                      ? 'Over monthly budget'
-                      : metrics.rawBudgetPercent >= 95
-                        ? `Only ${formatDashboardMoney(metrics.budgetRemaining, currency, false)} left`
-                        : metrics.rawBudgetPercent >= 80
-                          ? `Only ${formatDashboardMoney(dailySafe, currency, false)}/day left`
-                          : `Can spend ${formatDashboardMoney(dailySafe, currency, false)}/day`}
+            <View style={styles.highestStrip}>
+              <View style={styles.highestLeft}>
+                <View style={styles.highestIconCircle}>
+                  <ArrowUpIcon size={14} color={PulseColors.semantic.rose600} />
+                </View>
+                <View style={styles.highestCopy}>
+                  <Text style={styles.highestTag}>HIGHEST SPEND</Text>
+                  <Text style={styles.highestTitle} numberOfLines={1}>
+                    {highestExpenseThisMonth
+                      ? highestExpenseThisMonth.title
+                      : 'No spend yet'}
+                  </Text>
+                </View>
+              </View>
+              {highestExpenseThisMonth ? (
+                <Text style={styles.highestAmount}>
+                  {formatDashboardMoney(
+                    highestExpenseThisMonth.amount,
+                    currency,
+                    hideBalances
+                  )}
                 </Text>
-              </View>
-
-              <View style={styles.cardActionsRow}>
-                <Pressable
-                  onPress={onOpenBudgets}
-                  accessibilityRole="button"
-                  accessibilityLabel="Adjust budget caps"
-                  style={({ pressed }) => [
-                    styles.analyticsPill,
-                    pressed && styles.analyticsPillPressed,
-                  ]}
-                >
-                  <Text style={styles.analyticsPillText}>Adjust Cap</Text>
-                </Pressable>
-
-                <Pressable
-                  onPress={onOpenAnalytics}
-                  accessibilityRole="button"
-                  accessibilityLabel="Open Analytics"
-                  style={({ pressed }) => [
-                    styles.analyticsPill,
-                    pressed && styles.analyticsPillPressed,
-                  ]}
-                >
-                  <Text style={styles.analyticsPillText}>Analytics</Text>
-                  <ChevronRightIcon size={13} color={PulseColors.cobalt[600]} />
-                </Pressable>
-              </View>
+              ) : null}
             </View>
           </View>
 
@@ -630,15 +562,16 @@ export function HomeView({
 
             <Pressable
               onPress={() => {
-                onChangeFilter(dueCount > 0 ? 'need-action' : 'all');
+                if (Platform.OS !== 'web') {
+                  Haptics.selectionAsync().catch(() => {});
+                }
+                onOpenBills();
               }}
               accessibilityRole="button"
-              accessibilityLabel={dueCount > 0 ? 'View Due Bills' : 'View All Expenses'}
+              accessibilityLabel="Create bills and subscriptions"
               style={({ pressed }) => [styles.darkCta, pressed && styles.darkCtaPressed]}
             >
-              <Text style={styles.darkCtaText}>
-                {dueCount > 0 ? 'View Due Bills' : 'View All Expenses'}
-              </Text>
+              <Text style={styles.darkCtaText}>Create Bills &amp; Subs</Text>
               <ChevronRightIcon size={14} color="#FFFFFF" />
             </Pressable>
           </View>
@@ -656,7 +589,7 @@ export function HomeView({
                   accessibilityRole="tab"
                   accessibilityState={{ selected: active }}
                   accessibilityLabel={
-                    idx === 0 ? 'Show Monthly Budget card' : 'Show Upcoming Bills card'
+                    idx === 0 ? 'Show This Month summary card' : 'Show Upcoming Bills card'
                   }
                   style={styles.railDotTouch}
                 >
@@ -724,8 +657,8 @@ export function HomeView({
             </View>
             <TextInput
               ref={searchInputRef}
-              value={state.searchQuery}
-              onChangeText={onChangeSearch}
+              value={localSearch}
+              onChangeText={handleSearchChange}
               onFocus={() => {
                 if (expensesSectionYRef.current > 0) {
                   onScrollToExpenses?.(Math.max(0, expensesSectionYRef.current - 12));
@@ -736,9 +669,9 @@ export function HomeView({
               style={styles.searchInput}
               returnKeyType="search"
             />
-            {state.searchQuery.length > 0 ? (
+            {localSearch.length > 0 ? (
               <Pressable
-                onPress={() => onChangeSearch('')}
+                onPress={() => handleSearchChange('')}
                 accessibilityRole="button"
                 accessibilityLabel="Clear search"
                 style={styles.searchClearBtn}
@@ -849,25 +782,26 @@ export function HomeView({
                 currency={currency}
                 hideBalances={hideBalances}
                 arrivalKind={tx.id === recentArrivalTxId ? recentArrivalKind : null}
-                isLast={idx === visibleTransactions.length - 1 && remainingTxCount === 0}
+                isLast={false}
                 onPress={() => onSelectTransaction(tx)}
               />
             ))}
-            {remainingTxCount > 0 ? (
-              <Pressable
-                onPress={() => setVisibleTxCount((c) => c + 20)}
-                accessibilityRole="button"
-                accessibilityLabel={`Show more transactions, ${remainingTxCount} remaining`}
-                style={({ pressed }) => [
-                  styles.showMoreBtn,
-                  pressed && styles.showMoreBtnPressed,
-                ]}
-              >
-                <Text style={styles.showMoreText}>
-                  Show More ({remainingTxCount} remaining)
-                </Text>
-              </Pressable>
-            ) : null}
+            <Pressable
+              onPress={() => {
+                if (Platform.OS !== 'web') {
+                  Haptics.selectionAsync().catch(() => {});
+                }
+                router.push('/all-expenses');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="View all expenses"
+              style={({ pressed }) => [
+                styles.showMoreBtn,
+                pressed && styles.showMoreBtnPressed,
+              ]}
+            >
+              <Text style={styles.showMoreText}>View All Expenses</Text>
+            </Pressable>
           </View>
         )}
       </View>
@@ -979,6 +913,96 @@ const styles = StyleSheet.create({
     paddingTop: 2,
     paddingBottom: 14,
     gap: 14,
+  },
+  splitRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    marginTop: 18,
+    marginBottom: 16,
+  },
+  splitColLeft: {
+    flex: 1,
+    paddingRight: 14,
+  },
+  splitColRight: {
+    flex: 1,
+    paddingLeft: 14,
+  },
+  splitDivider: {
+    width: 1,
+    backgroundColor: '#E5E7EB',
+  },
+  splitLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 6,
+  },
+  splitIconCircle: {
+    width: 22,
+    height: 22,
+    borderRadius: PulseRadius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  splitLabel: {
+    fontFamily: PulseFonts.semiBold,
+    fontSize: 12,
+    color: PulseColors.ink[600],
+  },
+  splitValue: {
+    fontFamily: PulseFonts.bold,
+    fontSize: 22,
+    color: PulseColors.ink[950],
+    letterSpacing: -0.6,
+    fontVariant: ['tabular-nums'],
+  },
+  highestStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: PulseColors.surface.subtle,
+    borderRadius: 14,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+  },
+  highestLeft: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  highestIconCircle: {
+    width: 30,
+    height: 30,
+    borderRadius: PulseRadius.full,
+    backgroundColor: '#FFF1F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  highestCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  highestTag: {
+    fontFamily: PulseFonts.semiBold,
+    fontSize: 10.5,
+    letterSpacing: 0.5,
+    color: PulseColors.ink[600],
+  },
+  highestTitle: {
+    fontFamily: PulseFonts.semiBold,
+    fontSize: 13.5,
+    color: PulseColors.ink[950],
+    marginTop: 1,
+  },
+  highestAmount: {
+    fontFamily: PulseFonts.bold,
+    fontSize: 14.5,
+    color: PulseColors.ink[950],
+    fontVariant: ['tabular-nums'],
   },
   insightCard: {
     backgroundColor: PulseColors.surface.white,

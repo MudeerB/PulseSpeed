@@ -1,4 +1,4 @@
-import { View } from 'react-native';
+import { memo } from 'react';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 import { PulseColors } from '@/constants/theme';
@@ -9,18 +9,16 @@ interface IconProps {
   color?: string;
 }
 
-export function SearchIcon({ size = 20, color = '#FFFFFF' }: IconProps) {
+export const SearchIcon = memo(function SearchIcon({ size = 20, color = '#FFFFFF' }: IconProps) {
   return (
-    <View style={{ transform: [{ translateX: 0.5 }, { translateY: 0.5 }] }}>
-      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Circle cx={11} cy={11} r={7} stroke={color} strokeWidth={2} />
-        <Path d="M20 20l-3.5-3.5" stroke={color} strokeWidth={2} strokeLinecap="round" />
-      </Svg>
-    </View>
+    <Svg width={size} height={size} viewBox="-0.5 -0.5 24 24" fill="none">
+      <Circle cx={11} cy={11} r={7} stroke={color} strokeWidth={2} />
+      <Path d="M20 20l-3.5-3.5" stroke={color} strokeWidth={2} strokeLinecap="round" />
+    </Svg>
   );
-}
+});
 
-export function RefreshIcon({ size = 18, color = '#FFFFFF' }: IconProps) {
+export const RefreshIcon = memo(function RefreshIcon({ size = 18, color = '#FFFFFF' }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -32,23 +30,21 @@ export function RefreshIcon({ size = 18, color = '#FFFFFF' }: IconProps) {
       />
     </Svg>
   );
-}
+});
 
-export function BellIcon({ size = 20, color = '#FFFFFF' }: IconProps) {
+export const BellIcon = memo(function BellIcon({ size = 20, color = '#FFFFFF' }: IconProps) {
   return (
-    <View style={{ transform: [{ translateY: -0.75 }] }}>
-      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Path
-          d="M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 10-12 0v3.2c0 .5-.2 1-.6 1.4L4 17h5m6 0a3 3 0 11-6 0h6z"
-          stroke={color}
-          strokeWidth={2}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </Svg>
-    </View>
+    <Svg width={size} height={size} viewBox="0 0.75 24 24" fill="none">
+      <Path
+        d="M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 10-12 0v3.2c0 .5-.2 1-.6 1.4L4 17h5m6 0a3 3 0 11-6 0h6z"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
   );
-}
+});
 
 export function PlusIcon({ size = 16, color = PulseColors.ink[950] }: IconProps) {
   return (
@@ -196,159 +192,139 @@ export function ScanReceiptIcon({ size = 20, color = '#FFFFFF' }: IconProps) {
   );
 }
 
-export function ChevronLeftIcon({ size = 14, color = PulseColors.ink[900] }: IconProps) {
+export const ChevronLeftIcon = memo(function ChevronLeftIcon({ size = 14, color = PulseColors.ink[900] }: IconProps) {
   return (
-    <View style={{ transform: [{ translateX: -0.75 }] }}>
-      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Path
-          d="M15 19l-7-7 7-7"
-          stroke={color}
-          strokeWidth={2.2}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </Svg>
-    </View>
+    <Svg width={size} height={size} viewBox="0.75 0 24 24" fill="none">
+      <Path
+        d="M15 19l-7-7 7-7"
+        stroke={color}
+        strokeWidth={2.2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
   );
-}
+});
 
-export function ChevronRightIcon({ size = 14, color = PulseColors.cobalt[600] }: IconProps) {
+export const ChevronRightIcon = memo(function ChevronRightIcon({ size = 14, color = PulseColors.cobalt[600] }: IconProps) {
   return (
-    <View style={{ transform: [{ translateX: 0.75 }] }}>
-      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Path
-          d="M9 5l7 7-7 7"
-          stroke={color}
-          strokeWidth={2.3}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </Svg>
-    </View>
+    <Svg width={size} height={size} viewBox="-0.75 0 24 24" fill="none">
+      <Path
+        d="M9 5l7 7-7 7"
+        stroke={color}
+        strokeWidth={2.3}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
   );
-}
+});
 
-export function ChevronDownIcon({ size = 14, color = PulseColors.ink[400] }: IconProps) {
+export const ChevronDownIcon = memo(function ChevronDownIcon({ size = 14, color = PulseColors.ink[400] }: IconProps) {
   return (
-    <View style={{ transform: [{ translateY: 0.5 }] }}>
-      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Path
-          d="M6 9l6 6 6-6"
-          stroke={color}
-          strokeWidth={2.2}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </Svg>
-    </View>
+    <Svg width={size} height={size} viewBox="0 -0.5 24 24" fill="none">
+      <Path
+        d="M6 9l6 6 6-6"
+        stroke={color}
+        strokeWidth={2.2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
   );
-}
+});
 
-export function CalendarIcon({ size = 16, color = PulseColors.cobalt[600] }: IconProps) {
+export const CalendarIcon = memo(function CalendarIcon({ size = 16, color = PulseColors.cobalt[600] }: IconProps) {
   return (
-    <View style={{ transform: [{ translateY: -0.5 }] }}>
-      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Rect x={3} y={4} width={18} height={17} rx={3} stroke={color} strokeWidth={2.1} />
-        <Path d="M8 2v4M16 2v4M3 10h18" stroke={color} strokeWidth={2.1} strokeLinecap="round" />
-      </Svg>
-    </View>
+    <Svg width={size} height={size} viewBox="0 0.5 24 24" fill="none">
+      <Rect x={3} y={4} width={18} height={17} rx={3} stroke={color} strokeWidth={2.1} />
+      <Path d="M8 2v4M16 2v4M3 10h18" stroke={color} strokeWidth={2.1} strokeLinecap="round" />
+    </Svg>
   );
-}
+});
 
-export function DocumentIcon({ size = 24, color = PulseColors.cobalt[500] }: IconProps) {
+export const DocumentIcon = memo(function DocumentIcon({ size = 24, color = PulseColors.cobalt[500] }: IconProps) {
   return (
-    <View style={{ transform: [{ translateX: 0.5 }] }}>
-      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Path
-          d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.6a1 1 0 01.7.3l5.4 5.4a1 1 0 01.3.7V19a2 2 0 01-2 2z"
-          stroke={color}
-          strokeWidth={2}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </Svg>
-    </View>
+    <Svg width={size} height={size} viewBox="-0.5 0 24 24" fill="none">
+      <Path
+        d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.6a1 1 0 01.7.3l5.4 5.4a1 1 0 01.3.7V19a2 2 0 01-2 2z"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
   );
-}
+});
 
-export function ArrowUpIcon({ size = 20, color = PulseColors.cobalt[600] }: IconProps) {
+export const ArrowUpIcon = memo(function ArrowUpIcon({ size = 20, color = PulseColors.cobalt[600] }: IconProps) {
   return (
-    <View style={{ transform: [{ translateY: 1 }] }}>
-      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Path
-          d="M12 19V5m0 0l-5 5m5-5l5 5"
-          stroke={color}
-          strokeWidth={2.2}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </Svg>
-    </View>
+    <Svg width={size} height={size} viewBox="0 -1 24 24" fill="none">
+      <Path
+        d="M12 19V5m0 0l-5 5m5-5l5 5"
+        stroke={color}
+        strokeWidth={2.2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
   );
-}
+});
 
-export function ArrowDownIcon({ size = 20, color = PulseColors.semantic.emerald600 }: IconProps) {
+export const ArrowDownIcon = memo(function ArrowDownIcon({ size = 20, color = PulseColors.semantic.emerald600 }: IconProps) {
   return (
-    <View style={{ transform: [{ translateY: -1 }] }}>
-      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Path
-          d="M12 5v14m0 0l-5-5m5 5l5-5"
-          stroke={color}
-          strokeWidth={2.2}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </Svg>
-    </View>
+    <Svg width={size} height={size} viewBox="0 1 24 24" fill="none">
+      <Path
+        d="M12 5v14m0 0l-5-5m5 5l5-5"
+        stroke={color}
+        strokeWidth={2.2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
   );
-}
+});
 
-export function CheckMarkIcon({ size = 16, color = PulseColors.semantic.emerald600 }: IconProps) {
+export const CheckMarkIcon = memo(function CheckMarkIcon({ size = 16, color = PulseColors.semantic.emerald600 }: IconProps) {
   return (
-    <View style={{ transform: [{ translateY: -0.5 }] }}>
-      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Path
-          d="M5 13l4 4L19 7"
-          stroke={color}
-          strokeWidth={2.4}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </Svg>
-    </View>
+    <Svg width={size} height={size} viewBox="0 0.5 24 24" fill="none">
+      <Path
+        d="M5 13l4 4L19 7"
+        stroke={color}
+        strokeWidth={2.4}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
   );
-}
+});
 
-export function NavHomeIcon({ size = 20, color, active }: IconProps & { active: boolean }) {
+export const NavHomeIcon = memo(function NavHomeIcon({ size = 20, color, active }: IconProps & { active: boolean }) {
   return (
-    <View style={{ transform: [{ translateY: -0.5 }] }}>
-      <Svg width={size} height={size} viewBox="0 0 24 24" fill={active ? color : 'none'}>
-        <Path
-          d="M11.4 3.2a1 1 0 011.2 0l8 6.4a1 1 0 01.4.8V19a2 2 0 01-2 2h-4.5a1 1 0 01-1-1v-4.5h-3V20a1 1 0 01-1 1H5a2 2 0 01-2-2v-8.6a1 1 0 01.4-.8l8-6.4z"
-          stroke={active ? undefined : color}
-          strokeWidth={active ? undefined : 2}
-          strokeLinejoin="round"
-        />
-      </Svg>
-    </View>
+    <Svg width={size} height={size} viewBox="0 0.5 24 24" fill={active ? color : 'none'}>
+      <Path
+        d="M11.4 3.2a1 1 0 011.2 0l8 6.4a1 1 0 01.4.8V19a2 2 0 01-2 2h-4.5a1 1 0 01-1-1v-4.5h-3V20a1 1 0 01-1 1H5a2 2 0 01-2-2v-8.6a1 1 0 01.4-.8l8-6.4z"
+        stroke={active ? undefined : color}
+        strokeWidth={active ? undefined : 2}
+        strokeLinejoin="round"
+      />
+    </Svg>
   );
-}
+});
 
-export function NavAnalyticsIcon({ size = 20, color = PulseColors.ink[400] }: IconProps) {
+export const NavAnalyticsIcon = memo(function NavAnalyticsIcon({ size = 20, color = PulseColors.ink[400] }: IconProps) {
   return (
-    <View style={{ transform: [{ translateY: -1 }] }}>
-      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Path
-          d="M4 19h16M7 15v-4m5 4V7m5 8v-6"
-          stroke={color}
-          strokeWidth={2}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </Svg>
-    </View>
+    <Svg width={size} height={size} viewBox="0 1 24 24" fill="none">
+      <Path
+        d="M4 19h16M7 15v-4m5 4V7m5 8v-6"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
   );
-}
+});
 
 export function NavBudgetsIcon({ size = 20, color = PulseColors.ink[400] }: IconProps) {
   return (
@@ -394,7 +370,7 @@ export function NavSettingsIcon({ size = 20, color = PulseColors.ink[400] }: Ico
   );
 }
 
-export function CategoryIcon({
+export const CategoryIcon = memo(function CategoryIcon({
   iconKey,
   size = 20,
   color = '#339AF8',
@@ -406,114 +382,96 @@ export function CategoryIcon({
   switch (iconKey) {
     case 'wifi':
       return (
-        <View style={{ transform: [{ translateY: -1.5 }] }}>
-          <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-            <Path
-              d="M5 12.6a10 10 0 0114 0M8.5 16.1a5 5 0 017 0M12 19.5h.01"
-              stroke={color}
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </Svg>
-        </View>
+        <Svg width={size} height={size} viewBox="0 1.5 24 24" fill="none">
+          <Path
+            d="M5 12.6a10 10 0 0114 0M8.5 16.1a5 5 0 017 0M12 19.5h.01"
+            stroke={color}
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
       );
     case 'bolt':
       return (
-        <View style={{ transform: [{ translateX: 0.5 }] }}>
-          <Svg width={size} height={size} viewBox="0 0 24 24" fill={color}>
-            <Path d="M13 2L4.5 13.5H11l-1 8.5 8.5-11.5H12L13 2z" />
-          </Svg>
-        </View>
+        <Svg width={size} height={size} viewBox="-0.5 0 24 24" fill={color}>
+          <Path d="M13 2L4.5 13.5H11l-1 8.5 8.5-11.5H12L13 2z" />
+        </Svg>
       );
     case 'droplet':
       return (
-        <View style={{ transform: [{ translateY: -1.5 }] }}>
-          <Svg width={size} height={size} viewBox="0 0 24 24" fill={color}>
-            <Path d="M12 2.5C12 2.5 5.5 10 5.5 14.5a6.5 6.5 0 0013 0C18.5 10 12 2.5 12 2.5z" />
-          </Svg>
-        </View>
+        <Svg width={size} height={size} viewBox="0 1.5 24 24" fill={color}>
+          <Path d="M12 2.5C12 2.5 5.5 10 5.5 14.5a6.5 6.5 0 0013 0C18.5 10 12 2.5 12 2.5z" />
+        </Svg>
       );
     case 'coffee':
       return (
-        <View style={{ transform: [{ translateX: 1 }, { translateY: -1.5 }] }}>
-          <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-            <Path
-              d="M4 9h12v5a5 5 0 01-5 5H9a5 5 0 01-5-5V9zm12 1h2a2 2 0 010 4h-2"
-              stroke={color}
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </Svg>
-        </View>
+        <Svg width={size} height={size} viewBox="-1 1.5 24 24" fill="none">
+          <Path
+            d="M4 9h12v5a5 5 0 01-5 5H9a5 5 0 01-5-5V9zm12 1h2a2 2 0 010 4h-2"
+            stroke={color}
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
       );
     case 'car':
       return (
-        <View style={{ transform: [{ translateY: -0.75 }] }}>
-          <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-            <Path
-              d="M5 13l1.5-5A2 2 0 018.4 6.5h7.2a2 2 0 011.9 1.5L19 13m-14 0h14v4a1 1 0 01-1 1h-1a1 1 0 01-1-1v-1H8v1a1 1 0 01-1 1H6a1 1 0 01-1-1v-4z"
-              stroke={color}
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </Svg>
-        </View>
+        <Svg width={size} height={size} viewBox="0 0.75 24 24" fill="none">
+          <Path
+            d="M5 13l1.5-5A2 2 0 018.4 6.5h7.2a2 2 0 011.9 1.5L19 13m-14 0h14v4a1 1 0 01-1 1h-1a1 1 0 01-1-1v-1H8v1a1 1 0 01-1 1H6a1 1 0 01-1-1v-4z"
+            stroke={color}
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
       );
     case 'cloud':
       return (
-        <View style={{ transform: [{ translateY: -0.75 }] }}>
-          <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-            <Path
-              d="M7 18h10a4 4 0 00.9-7.9A5.5 5.5 0 007.2 8.5 4 4 0 007 18z"
-              stroke={color}
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </Svg>
-        </View>
+        <Svg width={size} height={size} viewBox="0 0.75 24 24" fill="none">
+          <Path
+            d="M7 18h10a4 4 0 00.9-7.9A5.5 5.5 0 007.2 8.5 4 4 0 007 18z"
+            stroke={color}
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
       );
     case 'emi':
       return (
-        <View style={{ transform: [{ translateY: -0.5 }] }}>
-          <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-            <Rect x={3} y={5} width={18} height={14} rx={3} stroke={color} strokeWidth={2} />
-            <Path d="M3 10h18M7 15h4" stroke={color} strokeWidth={2} strokeLinecap="round" />
-          </Svg>
-        </View>
+        <Svg width={size} height={size} viewBox="0 0.5 24 24" fill="none">
+          <Rect x={3} y={5} width={18} height={14} rx={3} stroke={color} strokeWidth={2} />
+          <Path d="M3 10h18M7 15h4" stroke={color} strokeWidth={2} strokeLinecap="round" />
+        </Svg>
       );
     case 'income':
       return (
-        <View style={{ transform: [{ translateY: -1 }] }}>
-          <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-            <Path
-              d="M12 5v14m0 0l-5-5m5 5l5-5"
-              stroke={color}
-              strokeWidth={2.2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </Svg>
-        </View>
+        <Svg width={size} height={size} viewBox="0 1 24 24" fill="none">
+          <Path
+            d="M12 5v14m0 0l-5-5m5 5l5-5"
+            stroke={color}
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
       );
     case 'bag':
     default:
       return (
-        <View style={{ transform: [{ translateY: -1 }] }}>
-          <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-            <Path
-              d="M6 8h12l-1 12H7L6 8zm3 0V6a3 3 0 016 0v2"
-              stroke={color}
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </Svg>
-        </View>
+        <Svg width={size} height={size} viewBox="0 1 24 24" fill="none">
+          <Path
+            d="M6 8h12l-1 12H7L6 8zm3 0V6a3 3 0 016 0v2"
+            stroke={color}
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
       );
   }
-}
+});
 

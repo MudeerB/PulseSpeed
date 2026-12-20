@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
 
 import { PulseColors } from '@/constants/theme';
@@ -7,7 +8,7 @@ interface IconProps {
   color?: string;
 }
 
-export function PulseLogoIcon({ size = 20, color = '#FFFFFF' }: IconProps) {
+export const PulseLogoIcon = memo(function PulseLogoIcon({ size = 20, color = '#FFFFFF' }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 120 120" fill="none">
       <G transform="translate(60,60) scale(1.25) translate(-63.5,-60)">
@@ -22,7 +23,7 @@ export function PulseLogoIcon({ size = 20, color = '#FFFFFF' }: IconProps) {
       </G>
     </Svg>
   );
-}
+});
 
 export function UserIcon({ size = 16, color = PulseColors.ink[400] }: IconProps) {
   return (
@@ -181,7 +182,7 @@ export function BackspaceIcon({ size = 20, color = PulseColors.ink[900] }: IconP
   );
 }
 
-export function ShieldCheckIcon({
+export const ShieldCheckIcon = memo(function ShieldCheckIcon({
   size = 14,
   color = PulseColors.semantic.emerald500,
 }: IconProps) {
@@ -203,7 +204,7 @@ export function ShieldCheckIcon({
       />
     </Svg>
   );
-}
+});
 
 export function ArrowRightIcon({ size = 16, color = '#FFFFFF' }: IconProps) {
   return (
@@ -219,15 +220,15 @@ export function ArrowRightIcon({ size = 16, color = '#FFFFFF' }: IconProps) {
   );
 }
 
-export function CloseIcon({ size = 20, color = PulseColors.ink[500] }: IconProps) {
+export const CloseIcon = memo(function CloseIcon({ size = 20, color = PulseColors.ink[500] }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path d="M6 18L18 6M6 6l12 12" stroke={color} strokeWidth={2} strokeLinecap="round" />
     </Svg>
   );
-}
+});
 
-export function UserAvatarSvg({ size = 56 }: { size?: number }) {
+export const UserAvatarSvg = memo(function UserAvatarSvg({ size = 56 }: { size?: number }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 64 64">
       <Rect width={64} height={64} rx={32} fill={PulseColors.avatar.innerBg} />
@@ -249,4 +250,4 @@ export function UserAvatarSvg({ size = 56 }: { size?: number }) {
       />
     </Svg>
   );
-}
+});

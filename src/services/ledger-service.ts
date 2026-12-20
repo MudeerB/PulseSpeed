@@ -155,6 +155,7 @@ export function billToTransaction(bill: BillRecord): DashboardTransaction {
     dueDate: bill.dueDate,
     recurrence: bill.recurrence,
     paidAt: bill.paidAt,
+    createdAt: bill.paidAt ?? bill.updatedAt ?? bill.createdAt,
   };
 }
 
@@ -170,6 +171,7 @@ function expenseToTransaction(expense: ExpenseRecord): DashboardTransaction {
     needAction: false,
     icon: expense.icon,
     spentAt: expense.spentAt,
+    createdAt: expense.createdAt,
     notes: expense.notes,
   };
 }
@@ -209,18 +211,35 @@ export const LedgerService = {
     const expenses = expenseRows.map(mapExpenseRow);
 
     const unpaidBills = bills.filter((b) => !b.isPaid).map(billToTransaction);
-    const settledEntries: { tx: DashboardTransaction; sortKey: string }[] = [
+    const settledEntries: {
+      tx: DashboardTransaction;
+      sortDate: string;
+      sortTimeMs: number;
+    }[] = [
       ...bills
         .filter((b) => b.isPaid)
-        .map((b) => ({
-          tx: billToTransaction(b),
-          sortKey: b.paidAt ? b.paidAt.slice(0, 10) : b.dueDate,
-        })),
-      ...expenses.map((e) => ({
-        tx: expenseToTransaction(e),
-        sortKey: e.spentAt,
-      })),
-    ].sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+        .map((b) => {
+          const ts = b.paidAt ?? b.updatedAt ?? b.createdAt;
+          const ms = ts ? Date.parse(ts) : 0;
+          return {
+            tx: billToTransaction(b),
+            sortDate: b.paidAt ? b.paidAt.slice(0, 10) : b.dueDate,
+            sortTimeMs: Number.isFinite(ms) ? ms : 0,
+          };
+        }),
+      ...expenses.map((e) => {
+        const ms = e.createdAt ? Date.parse(e.createdAt) : 0;
+        return {
+          tx: expenseToTransaction(e),
+          sortDate: e.spentAt.slice(0, 10),
+          sortTimeMs: Number.isFinite(ms) ? ms : 0,
+        };
+      }),
+    ].sort((a, b) => {
+      const dateCmp = b.sortDate.localeCompare(a.sortDate);
+      if (dateCmp !== 0) return dateCmp;
+      return b.sortTimeMs - a.sortTimeMs;
+    });
 
     const transactions: DashboardTransaction[] = [
       ...unpaidBills,

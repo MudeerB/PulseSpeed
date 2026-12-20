@@ -17,6 +17,7 @@ import {
   PulseShadows,
   PulseSpacing,
 } from '@/constants/theme';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { CloseIcon } from '@/screens/auth/components/auth-icons';
 import {
   BILL_SORT_OPTIONS,
@@ -100,6 +101,9 @@ export function BillsView({
   const [categoryFilter, setCategoryFilter] = useState<BillCategoryFilter>('all');
   const [sortBy, setSortBy] = useState<BillSortOption>('due_asc');
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 250);
+  const effectiveSearchQuery =
+    searchQuery.trim() === '' ? '' : debouncedSearchQuery;
   const [datePreset, setDatePreset] = useState<BillDatePreset>('all');
   const [customStart, setCustomStart] = useState<string | null>(initialMonthRange.startDate);
   const [customEnd, setCustomEnd] = useState<string | null>(initialMonthRange.endDate);
@@ -124,7 +128,7 @@ export function BillsView({
         const res = await BillService.queryBillsPaginated(userId, {
           status: statusFilter,
           category: categoryFilter,
-          searchQuery,
+          searchQuery: effectiveSearchQuery,
           startDate: dateBounds.startDate,
           endDate: dateBounds.endDate,
           sortBy,
@@ -147,7 +151,7 @@ export function BillsView({
     userId,
     statusFilter,
     categoryFilter,
-    searchQuery,
+    effectiveSearchQuery,
     dateBounds.startDate,
     dateBounds.endDate,
     sortBy,
